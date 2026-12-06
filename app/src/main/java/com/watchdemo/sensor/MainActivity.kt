@@ -39,6 +39,7 @@ import com.watchdemo.sensor.ui.BurnCalcScreen
 import com.watchdemo.sensor.ui.CanteenScreen
 import com.watchdemo.sensor.ui.FavoritesScreen
 import com.watchdemo.sensor.ui.FoodScreen
+import com.watchdemo.sensor.ui.HeartRateBurnLabScreen
 import com.watchdemo.sensor.ui.HomeScreen
 import com.watchdemo.sensor.ui.MealPlannerScreen
 import com.watchdemo.sensor.ui.MicroWorkoutScreen
@@ -258,6 +259,12 @@ private fun WearAppRouter(
                 repository = repository,
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
+            WatchRoute.HR_LAB -> HeartRateBurnLabScreen(
+                repository = repository,
+                sensorHelper = sensorHelper,
+                onRequestPermissions = onRequestPermissions,
+                onBack = { onNavigate(WatchRoute.HOME) },
+            )
             WatchRoute.MONET_THEME -> MonetThemeScreen(
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
@@ -273,6 +280,7 @@ private fun WearAppRouter(
                 sensorHelper = sensorHelper,
                 hasPermissions = hasPermissions,
                 onRequestPermissions = onRequestPermissions,
+                onOpenHrLab = { onNavigate(WatchRoute.HR_LAB) },
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
             WatchRoute.WEIGHT -> WeightScreen(

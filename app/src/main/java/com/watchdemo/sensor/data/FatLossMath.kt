@@ -327,4 +327,86 @@ object FatLossMath {
     fun mealSlotBudget(dailyTargetKcal: Int, slot: MealSlot): Int {
         return (dailyTargetKcal * slot.budgetRatio).roundToInt().coerceAtLeast(100)
     }
+
+    /**
+     * Heart-Rate Zone calorie expenditure breakdown (Keytel 2005) personalized to user profile.
+     * Lets users immediately see how heart rate directly multiplies calorie burn per minute.
+     */
+    data class HeartRateZoneInfo(
+        val name: String,
+        val lowHr: Int,
+        val highHr: Int,
+        val kcalPerMin: Float,
+        val kcalPer30Min: Int,
+        val isSweetSpot: Boolean,
+        val tip: String,
+    )
+
+    data class HeartRateBurnReport(
+        val hrBpm: Int,
+        val minutes: Int,
+        val zoneLabel: String,
+        val kcalPerMin: Float,
+        val totalKcal: Int,
+        val restKcalSameTime: Int,
+        val extraVsRestKcal: Int,
+        val multiplierVsRest: Float,
+        val fatGrams: Int,
+        val riceBowls: Float,
+    )
+
+    fun computeHeartRateZones(profile: UserProfile): List<HeartRateZoneInfo> {
+        val maxHr = (220 - profile.age).coerceIn(140, 210)
+        val bmrPerMin = calculatePlan(profile).bmrKcal / 1440f
+        fun rateFor(hr: Int): Float = max(bmrPerMin, keytelKcalPerSec(hr.toFloat(), profile) * 60f)
+
+        val z1Hi = (maxHr * 0.50f).roundToInt()
+        val z2Hi = (maxHr * 0.60f).roundToInt()
+        val z3Hi = (maxHr * 0.75f).roundToInt()
+        val z4Hi = (maxHr * 0.85f).roundToInt()
+
+        val defs = listOf(
+            Triple("静息 / 上课", 55 to z1Hi, "基础代谢为主，燃脂很慢"),
+            Triple("热身 / 校园散步", z1Hi to z2Hi, "适合饭后消食、稳血糖"),
+            Triple("燃脂黄金区 ★", z2Hi to z3Hi, "脂肪供能比例高，能坚持久"),
+            Triple("有氧强化跑", z3Hi to z4Hi, "每分钟耗卡高，提心肺"),
+            Triple("高强度冲刺", z4Hi to maxHr, "单位时间耗卡最高，别硬撑"),
+        )
+        return defs.mapIndexed { idx, (name, range, tip) ->
+            val mid = (range.first + range.second) / 2
+            val perMin = rateFor(mid)
+            HeartRateZoneInfo(
+                name = name,
+                lowHr = range.first,
+                highHr = range.second,
+                kcalPerMin = perMin,
+                kcalPer30Min = (perMin * 30f).roundToInt(),
+                isSweetSpot = idx == 2,
+                tip = tip,
+            )
+        }
+    }
+
+    fun analyzeHeartRateBurn(hrBpm: Int, minutes: Int, profile: UserProfile): HeartRateBurnReport {
+        val cleanHr = hrBpm.coerceIn(50, 200)
+        val cleanMin = minutes.coerceIn(5, 180)
+        val bmrPerMin = calculatePlan(profile).bmrKcal / 1440f
+        val perMin = max(bmrPerMin, keytelKcalPerSec(cleanHr.toFloat(), profile) * 60f)
+        val total = (perMin * cleanMin).roundToInt()
+        val restSame = (bmrPerMin * cleanMin).roundToInt()
+        val extra = (total - restSame).coerceAtLeast(0)
+        val mult = (perMin / bmrPerMin.coerceAtLeast(0.5f)).coerceAtLeast(1.0f)
+        return HeartRateBurnReport(
+            hrBpm = cleanHr,
+            minutes = cleanMin,
+            zoneLabel = hrZoneLabel(cleanHr.toFloat(), profile),
+            kcalPerMin = perMin,
+            totalKcal = total,
+            restKcalSameTime = restSame,
+            extraVsRestKcal = extra,
+            multiplierVsRest = mult,
+            fatGrams = (total / 7.7f).roundToInt(),
+            riceBowls = total / 232f,
+        )
+    }
 }

@@ -87,7 +87,7 @@ fun CanteenScreen(
     var selectedCategory by remember {
         mutableStateOf(
             when (initialSlot) {
-                MealSlot.BREAKFAST -> "早饭"
+                MealSlot.BREAKFAST -> "居家早饭"
                 MealSlot.SNACK -> "饮品零食"
                 else -> "全部"
             }
@@ -131,8 +131,9 @@ fun CanteenScreen(
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             item(key = "hdr") {
+                val placeLabel = if (activeSlot == MealSlot.BREAKFAST) "居家/食堂" else "食堂"
                 WatchPageHeader(
-                    title = "记${activeSlot.label} · 食堂",
+                    title = "记${activeSlot.label} · $placeLabel",
                     transformation = SurfaceTransformation(spec),
                     onBack = onBack,
                     trailingIcon = R.drawable.ic_m3_add,
@@ -264,10 +265,10 @@ fun CanteenScreen(
                 }
             }
 
-            // Category Filter Matrix (All 7 canteen windows + 常吃/手输)
+            // Category Filter Matrix (Home Breakfast + 6 Canteen Windows + Favorites!)
             item(key = "cat_row1") {
                 CanteenCategoryRow(
-                    labels = listOf("全部", "早饭", "主食"),
+                    labels = listOf("全部", "居家早饭", "食堂早饭"),
                     selected = selectedCategory,
                     onSelect = { selectedCategory = it },
                     modifier = Modifier.transformedHeight(this, spec),
@@ -276,7 +277,7 @@ fun CanteenScreen(
             }
             item(key = "cat_row2") {
                 CanteenCategoryRow(
-                    labels = listOf("素菜", "荤菜", "盖饭面"),
+                    labels = listOf("主食", "素菜", "荤菜"),
                     selected = selectedCategory,
                     onSelect = { selectedCategory = it },
                     modifier = Modifier.transformedHeight(this, spec),
@@ -287,7 +288,8 @@ fun CanteenScreen(
                 val s1 = remember { MutableInteractionSource() }
                 val s2 = remember { MutableInteractionSource() }
                 val s3 = remember { MutableInteractionSource() }
-                val drinkSelected = selectedCategory == "饮品零食"
+                val noodleSel = selectedCategory == "盖饭面"
+                val drinkSel = selectedCategory == "饮品零食"
                 ButtonGroup(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -297,15 +299,37 @@ fun CanteenScreen(
                     transformation = SurfaceTransformation(spec),
                 ) {
                     CenteredPillButton(
+                        text = "盖饭面",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedCategory = "盖饭面"
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(s1),
+                        height = 32.dp,
+                        interactionSource = s1,
+                        colors = if (noodleSel) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.labelSmall,
+                    )
+                    CenteredPillButton(
                         text = "饮品零食",
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             selectedCategory = "饮品零食"
                         },
-                        modifier = Modifier.weight(1.1f).animateWidth(s1),
+                        modifier = Modifier.weight(1.1f).animateWidth(s2),
                         height = 32.dp,
-                        interactionSource = s1,
-                        colors = if (drinkSelected) {
+                        interactionSource = s2,
+                        colors = if (drinkSel) {
                             ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -324,27 +348,12 @@ fun CanteenScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenFavorites()
                         },
-                        modifier = Modifier.weight(0.95f).animateWidth(s2),
-                        height = 32.dp,
-                        interactionSource = s2,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                        textStyle = MaterialTheme.typography.labelSmall,
-                    )
-                    CenteredPillButton(
-                        text = "手输卡",
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenQuickKcal()
-                        },
-                        modifier = Modifier.weight(0.95f).animateWidth(s3),
+                        modifier = Modifier.weight(0.9f).animateWidth(s3),
                         height = 32.dp,
                         interactionSource = s3,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         ),
                         textStyle = MaterialTheme.typography.labelSmall,
                     )
@@ -511,7 +520,7 @@ fun CanteenScreen(
                                 modifier = Modifier.weight(0.85f).animateWidth(s1),
                                 height = 34.dp,
                                 interactionSource = s1,
-                                textStyle = MaterialTheme.typography.labelMedium,
+                                textStyle = MaterialTheme.typography.labelSmall,
                             )
                             CenteredPillButton(
                                 text = "+250ml",
@@ -526,7 +535,7 @@ fun CanteenScreen(
                                     containerColor = MaterialTheme.colorScheme.secondary,
                                     contentColor = MaterialTheme.colorScheme.onSecondary,
                                 ),
-                                textStyle = MaterialTheme.typography.labelMedium,
+                                textStyle = MaterialTheme.typography.labelSmall,
                             )
                         }
                     }
@@ -576,7 +585,7 @@ private fun CanteenCategoryRow(
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     )
                 },
-                textStyle = MaterialTheme.typography.labelMedium,
+                textStyle = MaterialTheme.typography.labelSmall,
             )
         }
     }

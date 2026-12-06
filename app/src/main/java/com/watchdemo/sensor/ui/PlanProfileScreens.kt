@@ -12,10 +12,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -188,8 +190,11 @@ fun ProfileScreen(
     onBack: () -> Unit,
 ) {
     val profile by repository.profile.collectAsState()
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberWatchTransformSpec()
+    var exportStatus by remember { mutableStateOf<String?>(null) }
 
     ScreenScaffold(
         scrollState = listState,
@@ -278,6 +283,46 @@ fun ProfileScreen(
                     modifier = Modifier.transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                 )
+            }
+            item(key = "export_hdr") {
+                ListHeader(transformation = SurfaceTransformation(spec)) {
+                    Text("数据备份 & 开源信息", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item(key = "export_btn") {
+                CenteredPillButton(
+                    text = "导出离线 JSON 备份",
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        repository.exportOfflineBackupJson(ctx) { msg -> exportStatus = msg }
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    textStyle = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (exportStatus != null) {
+                item(key = "export_msg") {
+                    Text(
+                        text = exportStatus.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            item(key = "about_oss") {
+                TitleCard(
+                    onClick = {},
+                    title = { Text("轻脂手表 v9.0.0 · MIT 开源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Text("100% 离线零广告 · 无网络权限", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    Spacer(Modifier.height(2.dp))
+                    Text("GitHub: NekoKanna0721/oppo-watch-fatloss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

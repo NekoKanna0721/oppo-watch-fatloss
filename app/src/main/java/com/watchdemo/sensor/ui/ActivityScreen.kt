@@ -64,6 +64,7 @@ fun ActivityScreen(
     sensorHelper: HomeSensorHelper,
     hasPermissions: () -> Boolean,
     onRequestPermissions: () -> Unit,
+    onOpenHrLab: () -> Unit,
     onBack: () -> Unit,
 ) {
     val profile by repository.profile.collectAsState()
@@ -202,6 +203,36 @@ fun ActivityScreen(
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             item(key = "hdr") { WatchPageHeader(title = "运动与步数", transformation = SurfaceTransformation(spec), onBack = onBack) }
+
+            // Prominent Heart-Rate Calorie Impact Banner
+            item(key = "hr_lab_entry") {
+                val sweetMid = (plan.fatBurnLowHr + plan.fatBurnHighHr) / 2
+                val sweetRate = FatLossMath.analyzeHeartRateBurn(sweetMid, 30, profile).kcalPerMin
+                FilledTonalButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenHrLab()
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        secondaryContentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    icon = {
+                        Icon(painterResource(R.drawable.ic_m3_favorite), contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    },
+                    label = { Text("心率怎么影响耗卡？", style = MaterialTheme.typography.titleSmall, maxLines = 1) },
+                    secondaryLabel = {
+                        Text(
+                            text = "燃脂${plan.fatBurnLowHr}~${plan.fatBurnHighHr} ≈ ${"%.1f".format(java.util.Locale.US, sweetRate)}卡/分",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
 
             item(key = "quick_hdr") {
                 ListHeader(transformation = SurfaceTransformation(spec)) {

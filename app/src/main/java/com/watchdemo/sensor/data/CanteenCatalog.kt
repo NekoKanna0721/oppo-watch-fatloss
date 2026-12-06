@@ -1,28 +1,44 @@
 package com.watchdemo.sensor.data
 
 /**
- * Comprehensive 70-item Chinese School Canteen & Campus Tuck-Shop Calorie Catalog:
- * Organized by canteen window so a student can both browse calories at a glance
- * and log any item in 1 tap (with 过水去油 / 半份 modifiers).
+ * Comprehensive 84-item Chinese Home Breakfast & School Canteen Calorie Catalog:
+ * Covers both home breakfasts (居家早饭) and school canteen windows (食堂早饭/主食/素菜/荤菜/盖饭面/饮品零食)
+ * so both day students and boarding/general open-source users can log in 1 tap.
  */
 object CanteenCatalog {
 
-    val categories = listOf("全部", "早饭", "主食", "素菜", "荤菜", "盖饭面", "饮品零食")
+    val categories = listOf("全部", "居家早饭", "食堂早饭", "主食", "素菜", "荤菜", "盖饭面", "饮品零食")
 
     val items: List<QuickMealPreset> = listOf(
-        // === 早饭 (12) ===
-        QuickMealPreset("水煮蛋 (1个)", "早饭", 55, 72, 6.3f, 4.8f, 0.6f, 65, TrafficLight.GREEN, canRinseOil = false),
-        QuickMealPreset("茶叶蛋 (1个)", "早饭", 55, 78, 6.5f, 4.9f, 1.0f, 260, TrafficLight.GREEN, canRinseOil = false),
-        QuickMealPreset("煎荷包蛋 (1个)", "早饭", 65, 125, 6.4f, 10.5f, 0.8f, 140, TrafficLight.YELLOW, canRinseOil = true),
-        QuickMealPreset("纯牛奶 (1盒250ml)", "早饭", 250, 155, 8.0f, 8.5f, 12.0f, 120, TrafficLight.GREEN, canRinseOil = false),
-        QuickMealPreset("原味豆浆 (1杯)", "早饭", 300, 75, 5.5f, 2.0f, 8.5f, 20, TrafficLight.GREEN, canRinseOil = false),
-        QuickMealPreset("白米粥 / 小米粥", "早饭", 300, 115, 2.5f, 0.4f, 25.0f, 10, TrafficLight.GREEN, canRinseOil = false),
-        QuickMealPreset("鲜肉大包 (1个)", "早饭", 100, 230, 8.5f, 8.0f, 31.0f, 380, TrafficLight.YELLOW, canRinseOil = false),
-        QuickMealPreset("素菜包 / 豆沙包", "早饭", 95, 195, 5.5f, 4.5f, 33.0f, 290, TrafficLight.YELLOW, canRinseOil = false),
-        QuickMealPreset("全麦吐司 (2片)", "早饭", 80, 190, 7.5f, 2.5f, 34.0f, 260, TrafficLight.GREEN, canRinseOil = false),
-        QuickMealPreset("烧麦 / 煎饺 (4个)", "早饭", 120, 285, 8.0f, 12.0f, 36.0f, 460, TrafficLight.YELLOW, canRinseOil = true),
-        QuickMealPreset("油条 (1根)", "早饭", 70, 270, 4.8f, 15.0f, 29.0f, 410, TrafficLight.RED, canRinseOil = false),
-        QuickMealPreset("手抓饼 (加蛋不加肠)", "早饭", 160, 395, 11.0f, 20.0f, 42.0f, 680, TrafficLight.RED, canRinseOil = false),
+        // === 居家早饭 (14) ===
+        QuickMealPreset("牛奶煮燕麦 (1碗)", "居家早饭", 300, 245, 11.0f, 4.5f, 38.0f, 95, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("无糖酸奶 + 水果", "居家早饭", 250, 185, 7.2f, 4.0f, 30.0f, 65, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("全麦三明治 (蛋+菜)", "居家早饭", 150, 275, 14.0f, 9.0f, 34.0f, 340, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("居家蒸红薯 / 蒸山药", "居家早饭", 190, 150, 2.5f, 0.3f, 34.0f, 28, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("家常番茄鸡蛋面(1碗)", "居家早饭", 380, 340, 14.0f, 8.0f, 52.0f, 680, TrafficLight.GREEN, canRinseOil = true),
+        QuickMealPreset("白粥+煮蛋+少许咸菜", "居家早饭", 360, 195, 9.0f, 5.2f, 28.0f, 520, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("黑咖啡 / 无糖美式", "居家早饭", 300, 10, 0.3f, 0f, 1.5f, 5, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("自制无糖拿铁 (1杯)", "居家早饭", 280, 135, 7.5f, 7.0f, 10.0f, 105, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("居家蛋白奶昔 (1杯)", "居家早饭", 300, 140, 24.0f, 2.0f, 6.0f, 120, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("家常少油鸡蛋饼(1张)", "居家早饭", 130, 265, 11.0f, 11.0f, 30.0f, 390, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("自煮水饺/小馄饨(碗)", "居家早饭", 280, 320, 13.0f, 10.0f, 44.0f, 650, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("吐司抹花生酱 (2片)", "居家早饭", 100, 325, 10.0f, 14.0f, 39.0f, 310, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("家常鸡蛋灌饼 (1个)", "居家早饭", 150, 355, 12.0f, 16.0f, 40.0f, 580, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("家常葱油拌面 (1碗)", "居家早饭", 260, 410, 10.0f, 15.0f, 58.0f, 790, TrafficLight.RED, canRinseOil = false),
+
+        // === 食堂早饭 (12) ===
+        QuickMealPreset("水煮蛋 (1个)", "食堂早饭", 55, 72, 6.3f, 4.8f, 0.6f, 65, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("茶叶蛋 (1个)", "食堂早饭", 55, 78, 6.5f, 4.9f, 1.0f, 260, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("煎荷包蛋 (1个)", "食堂早饭", 65, 125, 6.4f, 10.5f, 0.8f, 140, TrafficLight.YELLOW, canRinseOil = true),
+        QuickMealPreset("纯牛奶 (1盒250ml)", "食堂早饭", 250, 155, 8.0f, 8.5f, 12.0f, 120, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("原味豆浆 (1杯)", "食堂早饭", 300, 75, 5.5f, 2.0f, 8.5f, 20, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("白米粥 / 小米粥", "食堂早饭", 300, 115, 2.5f, 0.4f, 25.0f, 10, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("鲜肉大包 (1个)", "食堂早饭", 100, 230, 8.5f, 8.0f, 31.0f, 380, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("素菜包 / 豆沙包", "食堂早饭", 95, 195, 5.5f, 4.5f, 33.0f, 290, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("全麦吐司 (2片)", "食堂早饭", 80, 190, 7.5f, 2.5f, 34.0f, 260, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("烧麦 / 煎饺 (4个)", "食堂早饭", 120, 285, 8.0f, 12.0f, 36.0f, 460, TrafficLight.YELLOW, canRinseOil = true),
+        QuickMealPreset("油条 (1根)", "食堂早饭", 70, 270, 4.8f, 15.0f, 29.0f, 410, TrafficLight.RED, canRinseOil = false),
+        QuickMealPreset("手抓饼 (加蛋不加肠)", "食堂早饭", 160, 395, 11.0f, 20.0f, 42.0f, 680, TrafficLight.RED, canRinseOil = false),
 
         // === 主食 (10) ===
         QuickMealPreset("白米饭 (半碗/一两)", "主食", 100, 116, 2.6f, 0.3f, 25.6f, 4, TrafficLight.GREEN, canRinseOil = false),

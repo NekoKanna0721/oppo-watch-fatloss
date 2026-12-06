@@ -60,6 +60,7 @@ enum class WatchRoute {
     MICRO_WORKOUT,
     WEEKLY_REPORT,
     BODY_FAT,
+    HR_LAB,
     ACTIVITY,
     WEIGHT,
     FOOD,

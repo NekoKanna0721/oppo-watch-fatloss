@@ -92,6 +92,11 @@ fun HomeScreen(
     }
 
     val currentSlot = remember(minuteTick) { MealSlot.currentByClock() }
+    val plan = remember(profile) { FatLossMath.calculatePlan(profile) }
+    val sweetHrMid = (plan.fatBurnLowHr + plan.fatBurnHighHr) / 2
+    val sweetHrPerMin = remember(profile) {
+        FatLossMath.analyzeHeartRateBurn(sweetHrMid, 30, profile).kcalPerMin
+    }
     val energy = remember(profile, today, weights, history14d, minuteTick) {
         FatLossMath.calculateAdaptiveEnergy(profile, today, weights, history14d)
     }
@@ -122,10 +127,16 @@ fun HomeScreen(
                 "点此做课间微运动 →",
                 { onNavigate(WatchRoute.MICRO_WORKOUT) },
             )
+            currentSlotEaten == 0 && currentSlot == MealSlot.BREAKFAST -> Quad(
+                "现在该做：记一下居家早饭",
+                "在家早饭建议 ${currentSlotBudget} 卡以内，牛奶燕麦/鸡蛋三明治 1 秒记",
+                "去记早饭 (居家/食堂) →",
+                { onOpenCanteenForSlot(MealSlot.BREAKFAST) },
+            )
             currentSlotEaten == 0 && currentSlot != MealSlot.SNACK -> Quad(
-                "现在该做：记一下${currentSlot.label}",
-                "${currentSlot.label}建议吃 ${currentSlotBudget} 大卡以内，点食堂菜 1 秒记完",
-                "去记${currentSlot.label}（70款食堂菜）→",
+                "现在该做：记一下学校${currentSlot.label}",
+                "食堂${currentSlot.label}建议 ${currentSlotBudget} 卡以内，菜油大记得点「去油」",
+                "去记${currentSlot.label}（84款菜）→",
                 { onOpenCanteenForSlot(currentSlot) },
             )
             today.waterMl < 750 -> Quad(
@@ -346,6 +357,11 @@ fun HomeScreen(
                             val budget = FatLossMath.mealSlotBudget(energy.todayTargetKcal, slot)
                             val isNow = slot == currentSlot
                             val overSlot = eaten > budget + 40
+                            val placeTag = when (slot) {
+                                MealSlot.BREAKFAST -> "居家"
+                                MealSlot.LUNCH, MealSlot.DINNER -> "食堂"
+                                MealSlot.SNACK -> "零食"
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -363,7 +379,7 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = if (isNow) "${slot.label} · 当前" else slot.label,
+                                    text = "${slot.label} · $placeTag",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     fontWeight = if (isNow) FontWeight.Bold else FontWeight.Medium,
@@ -383,14 +399,16 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Real-Time Burn Ledger + Streak Days
+            // 6. Real-Time Burn Ledger + Heart-Rate Burn Link + Streak Days
             item(key = "burn_ledger") {
                 val fullDayDeficit = energy.effectiveTdeeKcal - today.intakeKcal
                 val estFatG = (fullDayDeficit / 7.7f).roundToInt()
+                val hrWorkouts = today.workouts.filter { it.avgHr > 0 }
+                val hrBurnKcal = hrWorkouts.sumOf { it.activeKcal }
                 Card(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onNavigate(WatchRoute.ACTIVITY)
+                        onNavigate(WatchRoute.HR_LAB)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -426,6 +444,15 @@ fun HomeScreen(
                             text = "自然 ${energy.naturalBurnSoFarKcal} + 步数 ${energy.stepBurnKcal} + 运动 ${energy.workoutBurnKcal}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (hrBurnKcal > 0) {
+                                "心率运动贡献 +${hrBurnKcal}卡 · 燃脂区${plan.fatBurnLowHr}~${plan.fatBurnHighHr}"
+                            } else {
+                                "燃脂心率 ${plan.fatBurnLowHr}~${plan.fatBurnHighHr} ≈ ${"%.1f".format(Locale.US, sweetHrPerMin)}卡/分 (点看)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
                         )
                         Text(
                             text = "全天预计 ${energy.effectiveTdeeKcal} 卡 · 连续打卡 ${streakDays} 天",
@@ -480,8 +507,8 @@ fun HomeScreen(
             }
             item(key = "nav_canteen") {
                 HomeNavPill(
-                    title = "食堂热量大全 (${CanteenCatalog.items.size}种)",
-                    subtitle = "早饭/荤素/面饭/零食 · 去油半份",
+                    title = "居家早餐 & 食堂 (${CanteenCatalog.items.size}款)",
+                    subtitle = "居家早饭/食堂荤素/去油半份",
                     iconRes = R.drawable.ic_m3_restaurant,
                     iconTint = MaterialTheme.colorScheme.primary,
                     spec = spec,
@@ -561,6 +588,17 @@ fun HomeScreen(
                 ListHeader(transformation = SurfaceTransformation(spec)) {
                     Text("二、动起来 & 看变化", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                 }
+            }
+            item(key = "nav_hr_lab") {
+                HomeNavPill(
+                    title = "心率怎么影响耗卡？",
+                    subtitle = "5区间每分钟耗卡 · 联动手表心率",
+                    iconRes = R.drawable.ic_m3_favorite,
+                    iconTint = MaterialTheme.colorScheme.error,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.HR_LAB) },
+                )
             }
             item(key = "nav_activity") {
                 HomeNavPill(

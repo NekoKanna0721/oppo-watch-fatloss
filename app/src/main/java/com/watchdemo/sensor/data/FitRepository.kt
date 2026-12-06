@@ -4,6 +4,9 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -363,6 +366,101 @@ class FitRepository private constructor(context: Context) {
         ioExecutor.execute {
             userDb.deleteBodyMetric(id)
             _bodyMetrics.value = userDb.getRecentBodyMetrics(20)
+        }
+    }
+
+    fun logHeartRateSimulatedWorkout(hrBpm: Int, minutes: Int, kcal: Int) {
+        val estSteps = if (hrBpm >= 110) (minutes * 105L) else (minutes * 50L)
+        val session = WorkoutSession(
+            id = 0,
+            dateKey = todayDateKey(),
+            startMs = System.currentTimeMillis(),
+            durationSec = minutes * 60L,
+            avgHr = hrBpm,
+            maxHr = (hrBpm + 8).coerceAtMost(200),
+            steps = estSteps,
+            activeKcal = kcal.coerceAtLeast(5),
+        )
+        saveWorkoutSession(session)
+    }
+
+    /**
+     * 100% offline JSON backup to app external files dir (no runtime storage permission needed on API 30).
+     */
+    fun exportOfflineBackupJson(context: Context, onResult: (String) -> Unit) {
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val root = JSONObject()
+                root.put("app", "轻脂手表 (oppo-watch-fatloss)")
+                root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+                root.put("streakDays", _streakDays.value)
+
+                val p = _profile.value
+                root.put(
+                    "profile",
+                    JSONObject().apply {
+                        put("isMale", p.isMale)
+                        put("age", p.age)
+                        put("heightCm", p.heightCm)
+                        put("currentWeightKg", p.currentWeightKg)
+                        put("targetWeightKg", p.targetWeightKg)
+                        put("dailyDeficitKcal", p.dailyDeficitKcal)
+                    }
+                )
+
+                val weightsArr = JSONArray()
+                userDb.getRecentWeights(60).forEach { w ->
+                    weightsArr.put(JSONObject().apply {
+                        put("date", w.dateKey)
+                        put("weightKg", w.weightKg)
+                    })
+                }
+                root.put("weights", weightsArr)
+
+                val bodyArr = JSONArray()
+                userDb.getRecentBodyMetrics(30).forEach { b ->
+                    bodyArr.put(JSONObject().apply {
+                        put("date", b.dateKey)
+                        put("waistCm", b.waistCm)
+                        put("neckCm", b.neckCm)
+                        put("hipCm", b.hipCm)
+                        put("bodyFatPct", b.bodyFatPct)
+                    })
+                }
+                root.put("bodyMetrics", bodyArr)
+
+                val dietsArr = JSONArray()
+                userDb.getDietLogsForDate(todayDateKey()).forEach { d ->
+                    dietsArr.put(JSONObject().apply {
+                        put("slot", d.mealSlot.label)
+                        put("name", d.name)
+                        put("kcal", d.kcal)
+                        put("protein", d.protein)
+                        put("sodiumMg", d.sodiumMg)
+                    })
+                }
+                root.put("todayDietLogs", dietsArr)
+
+                val workoutsArr = JSONArray()
+                userDb.getRecentWorkouts(30).forEach { w ->
+                    workoutsArr.put(JSONObject().apply {
+                        put("date", w.dateKey)
+                        put("minutes", w.durationSec / 60)
+                        put("avgHr", w.avgHr)
+                        put("activeKcal", w.activeKcal)
+                    })
+                }
+                root.put("recentWorkouts", workoutsArr)
+
+                val dir = appCtx.getExternalFilesDir(null) ?: appCtx.filesDir
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                val file = File(dir, "qingzhi_backup_$stamp.json")
+                file.writeText(root.toString(2), Charsets.UTF_8)
+                onResult("已导出：${file.name}")
+            } catch (e: Exception) {
+                onResult("导出失败：${e.message}")
+            }
         }
     }
 

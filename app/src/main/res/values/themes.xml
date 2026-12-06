@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.WatchSensorDemo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF070A0F</item>
+        <item name="android:colorBackground">#FF070A0F</item>
+        <item name="android:colorPrimary">#FFA8C7FA</item>
+        <item name="android:colorAccent">#FF9AD1C7</item>
+        <item name="android:statusBarColor">#FF070A0F</item>
+        <item name="android:navigationBarColor">#FF070A0F</item>
+        <item name="android:windowSwipeToDismiss">false</item>
+    </style>
+</resources>

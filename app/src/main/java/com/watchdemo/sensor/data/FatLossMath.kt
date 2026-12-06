@@ -1,0 +1,252 @@
+package com.watchdemo.sensor.data
+
+import java.util.Calendar
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Evidence-based fat-loss calculation engine inspired by open-source trackers on GitHub
+ * (WeightTrack gap-aware Hacker's Diet EWMA + OpenMacro / nSuns Adaptive TDEE +
+ * Rolling 7-Day Calorie Bank + Zero Double-Counting NEAT).
+ */
+object FatLossMath {
+
+    private const val KCAL_PER_KG_TISSUE = 7700f
+    private const val DAILY_EWMA_ALPHA = 0.12
+
+    fun calculatePlan(profile: UserProfile): FatLossPlan {
+        val hMeter = (profile.heightCm.coerceIn(120, 230)) / 100f
+        val weight = profile.currentWeightKg.coerceIn(30f, 220f)
+        val target = profile.targetWeightKg.coerceIn(30f, 220f)
+        val bmi = weight / (hMeter * hMeter)
+        val bmiLabel = when {
+            bmi < 18.5f -> "偏瘦"
+            bmi < 24.0f -> "正常"
+            bmi < 28.0f -> "超重"
+            else -> "肥胖"
+        }
+
+        // Mifflin-St Jeor BMR
+        val bmrRaw = if (profile.isMale) {
+            10f * weight + 6.25f * profile.heightCm - 5f * profile.age + 5f
+        } else {
+            10f * weight + 6.25f * profile.heightCm - 5f * profile.age - 161f
+        }
+        val bmr = bmrRaw.roundToInt().coerceAtLeast(1050)
+        val tdee = (bmr * profile.activityLevel.factor).roundToInt()
+
+        val floorKcal = if (profile.isMale) 1350 else 1200
+        val targetIntake = (tdee - profile.dailyDeficitKcal).coerceAtLeast(floorKcal)
+
+        // Protein-first student fat-loss macro split (1.5g/kg target weight prevents canteen hunger)
+        val proteinG = (target * 1.5f).roundToInt().coerceIn(65, 200)
+        val fatG = ((targetIntake * 0.25f) / 9f).roundToInt().coerceAtLeast(35)
+        val remainingKcal = (targetIntake - proteinG * 4 - fatG * 9).coerceAtLeast(220)
+        val carbsG = (remainingKcal / 4f).roundToInt()
+
+        val maxHr = (220 - profile.age).coerceIn(140, 210)
+        val fatLow = (maxHr * 0.60f).roundToInt()
+        val fatHigh = (maxHr * 0.75f).roundToInt()
+
+        val loseKg = (weight - target).coerceAtLeast(0f)
+        val actualDeficit = (tdee - targetIntake).coerceAtLeast(100)
+        val weeks = if (loseKg <= 0.05f) 0f else (loseKg * KCAL_PER_KG_TISSUE) / (actualDeficit * 7f)
+
+        return FatLossPlan(
+            bmi = bmi,
+            bmiLabel = bmiLabel,
+            bmrKcal = bmr,
+            tdeeKcal = tdee,
+            targetIntakeKcal = targetIntake,
+            proteinTargetG = proteinG,
+            fatTargetG = fatG,
+            carbsTargetG = carbsG,
+            maxHr = maxHr,
+            fatBurnLowHr = fatLow,
+            fatBurnHighHr = fatHigh,
+            weightToLoseKg = loseKg,
+            estimatedWeeks = weeks,
+        )
+    }
+
+    /**
+     * Gap-Aware Hacker's Diet EWMA (like SysAdminDoc/WeightTrack):
+     * Handles skipped weigh-ins accurately via alpha_eff = 1 - (1 - 0.12)^gapDays.
+     */
+    fun computeGapAwareEwma(weightsNewestFirst: List<WeightEntry>): List<Pair<WeightEntry, Float>> {
+        if (weightsNewestFirst.isEmpty()) return emptyList()
+        val oldestFirst = weightsNewestFirst.reversed()
+        val out = ArrayList<Pair<WeightEntry, Float>>(oldestFirst.size)
+        var ema = oldestFirst.first().weightKg.toDouble()
+        out.add(oldestFirst.first() to ema.toFloat())
+
+        for (i in 1 until oldestFirst.size) {
+            val prev = oldestFirst[i - 1]
+            val cur = oldestFirst[i]
+            val gapDays = ((cur.timestampMs - prev.timestampMs) / 86_400_000.0).coerceIn(0.25, 30.0)
+            val alphaEff = 1.0 - (1.0 - DAILY_EWMA_ALPHA).pow(gapDays)
+            ema += alphaEff * (cur.weightKg.toDouble() - ema)
+            out.add(cur to ema.toFloat())
+        }
+        return out
+    }
+
+    /**
+     * Adaptive TDEE + Zero-Double-Counting NEAT + 7-Day Rolling Calorie Bank:
+     * 1) Cold-start: Sedentary Base (BMR * 1.15) + real hardware steps (no double counting) + logged exercise.
+     * 2) Calibrated (>=5 diet days & >=5 days weight span): solves true TDEE from Intake - (DeltaTrendKg * 7700 / days).
+     * 3) Rolling 7-day bank spreads any oily canteen day gently across the rest of the week.
+     */
+    fun calculateAdaptiveEnergy(
+        profile: UserProfile,
+        today: TodaySummary,
+        weightsNewestFirst: List<WeightEntry>,
+        history14d: List<DailyHistoryPoint>,
+    ): AdaptiveEnergySnapshot {
+        val plan = calculatePlan(profile)
+        val bmr = plan.bmrKcal
+        val floorKcal = if (profile.isMale) 1350 else 1200
+
+        // 1. Zero double-counting baseline: pure sitting BMR*1.15 + real campus walking + logged PE/exercise
+        val sedentaryBase = (bmr * 1.15f).roundToInt()
+        val neatSteps = (today.dailySteps - today.workoutSteps).coerceAtLeast(0L)
+        val realStepKcal = (neatSteps * kcalPerStep(profile.currentWeightKg)).roundToInt()
+        // Morning floor of 160 kcal prevents artificially tiny breakfast budget; replaced 1:1 once steps pass ~3800
+        val effectiveWalkKcal = max(realStepKcal, 160)
+        val measuredActivity = effectiveWalkKcal + today.workoutKcal
+        val formulaTdee = (sedentaryBase + measuredActivity).coerceIn((bmr * 1.15f).roundToInt(), (bmr * 2.15f).roundToInt())
+
+        // 2. Adaptive TDEE calibration (OpenMacro / nSuns energy balance solver)
+        val loggedPastDays = history14d.filter { it.intakeKcal >= 400 }
+        val ewmaSeries = computeGapAwareEwma(weightsNewestFirst)
+        var effectiveTdee = formulaTdee
+        var isAdaptive = false
+        val calibrationLabel: String
+
+        if (loggedPastDays.size >= 5 && ewmaSeries.size >= 3) {
+            val newest = ewmaSeries.last()
+            val oldest = ewmaSeries.first()
+            val spanDays = ((newest.first.timestampMs - oldest.first.timestampMs) / 86_400_000f)
+            if (spanDays >= 5f) {
+                val avgIntake = loggedPastDays.map { it.intakeKcal }.average().toFloat()
+                val trendDeltaKg = newest.second - oldest.second
+                val impliedTdee = avgIntake - (trendDeltaKg * KCAL_PER_KG_TISSUE / spanDays)
+                val clampedImplied = impliedTdee.coerceIn(bmr * 1.05f, bmr * 2.15f)
+                // Smooth blend weight grows from 0.25 (5 days) -> 0.75 (14+ days)
+                val confidence = ((loggedPastDays.size - 3) / 14f).coerceIn(0.25f, 0.75f)
+                effectiveTdee = (formulaTdee * (1f - confidence) + clampedImplied * confidence).roundToInt()
+                isAdaptive = true
+                calibrationLabel = if (loggedPastDays.size >= 10) {
+                    "已锁定真实代谢"
+                } else {
+                    "自适应校准中 (${loggedPastDays.size}/10天)"
+                }
+            } else {
+                calibrationLabel = "基础+实测步数 (${loggedPastDays.size}天)"
+            }
+        } else {
+            calibrationLabel = "基础+实测步数"
+        }
+
+        // 3. Rolling 7-Day Calorie Bank (smooths oily school canteen meals without panic)
+        val baseDailyTarget = (effectiveTdee - profile.dailyDeficitKcal).coerceAtLeast(floorKcal)
+        val past6Days = history14d
+            .filter { it.dateKey != today.dateKey && it.intakeKcal >= 300 }
+            .take(6)
+
+        // Positive balance means user ate LESS than target on earlier days (banked credit)
+        // Negative balance means user ate MORE than target on earlier days (gentle rebalance needed)
+        val pastBankBalance = past6Days.sumOf { day ->
+            val dayTarget = (sedentaryBase + 160 + day.workoutKcal - profile.dailyDeficitKcal).coerceAtLeast(floorKcal)
+            dayTarget - day.intakeKcal
+        }
+        // Spread only 1/4 of rolling balance onto today, clamped to [-140, +140] kcal
+        val gentleTodayAdj = (pastBankBalance / 4f).roundToInt().coerceIn(-140, 140)
+        val todayTarget = (baseDailyTarget + gentleTodayAdj).coerceAtLeast(floorKcal)
+        val todayRemain = todayTarget - today.intakeKcal
+        val weeklyNet = pastBankBalance + todayRemain
+
+        val proteinTargetG = (profile.targetWeightKg.coerceIn(35f, 150f) * 1.5f).roundToInt().coerceIn(65, 200)
+        val fatTargetG = ((todayTarget * 0.25f) / 9f).roundToInt().coerceAtLeast(35)
+        val carbsTargetG = ((todayTarget - proteinTargetG * 4 - fatTargetG * 9).coerceAtLeast(200) / 4f).roundToInt()
+
+        // Real-time calories burned up to this exact minute of the day
+        val calNow = Calendar.getInstance()
+        val minsPassed = (calNow.get(Calendar.HOUR_OF_DAY) * 60 + calNow.get(Calendar.MINUTE)).coerceIn(1, 1440)
+        val naturalBurnSoFar = (sedentaryBase * (minsPassed / 1440f)).roundToInt()
+        val burnedSoFar = naturalBurnSoFar + realStepKcal + today.workoutKcal
+
+        return AdaptiveEnergySnapshot(
+            bmrKcal = bmr,
+            sedentaryBaseKcal = sedentaryBase,
+            measuredActivityKcal = measuredActivity,
+            naturalBurnSoFarKcal = naturalBurnSoFar,
+            stepBurnKcal = realStepKcal,
+            workoutBurnKcal = today.workoutKcal,
+            burnedSoFarKcal = burnedSoFar,
+            effectiveTdeeKcal = effectiveTdee,
+            calibrationLabel = calibrationLabel,
+            isAdaptiveCalibrated = isAdaptive,
+            loggedDaysCount = loggedPastDays.size,
+            todayTargetKcal = todayTarget,
+            todayRemainingKcal = todayRemain,
+            weeklyBankAdjustmentKcal = gentleTodayAdj,
+            weeklyNetBalanceKcal = weeklyNet,
+            proteinTargetG = proteinTargetG,
+            fatTargetG = fatTargetG,
+            carbsTargetG = carbsTargetG,
+        )
+    }
+
+    /**
+     * Keytel et al. (2005) heart-rate energy expenditure formula (kcal per second).
+     */
+    fun keytelKcalPerSec(hrBpm: Float, profile: UserProfile): Float {
+        if (hrBpm < 45f) return 0f
+        val kcalPerMin = if (profile.isMale) {
+            (-55.0969f + 0.6309f * hrBpm + 0.1988f * profile.currentWeightKg + 0.2017f * profile.age) / 4.184f
+        } else {
+            (-20.4022f + 0.4472f * hrBpm - 0.1263f * profile.currentWeightKg + 0.074f * profile.age) / 4.184f
+        }
+        return max(0f, kcalPerMin / 60f)
+    }
+
+    fun kcalPerStep(weightKg: Float): Float = 0.04f * (weightKg / 70f)
+
+    fun hrZoneLabel(hrBpm: Float?, profile: UserProfile): String {
+        if (hrBpm == null || hrBpm <= 0f) return "PPG预热中"
+        val maxHr = (220 - profile.age).coerceIn(140, 210)
+        val pct = hrBpm / maxHr
+        return when {
+            pct < 0.50f -> "静息恢复"
+            pct < 0.60f -> "热身活动"
+            pct <= 0.75f -> "燃脂黄金区"
+            pct <= 0.85f -> "有氧强化"
+            else -> "高强度无氧"
+        }
+    }
+
+    fun classifySodium(sodiumMg: Float?, highThresholdMg: Int): SodiumGrade {
+        if (sodiumMg == null) return SodiumGrade.UNKNOWN
+        return when {
+            sodiumMg <= 5f -> SodiumGrade.SODIUM_FREE
+            sodiumMg <= 40f -> SodiumGrade.VERY_LOW
+            sodiumMg <= 120f -> SodiumGrade.LOW
+            sodiumMg < highThresholdMg -> SodiumGrade.MODERATE
+            else -> SodiumGrade.HIGH
+        }
+    }
+
+    fun sodiumVerdictText(foodName: String, sodiumMg: Float?, highThresholdMg: Int): String {
+        val grade = classifySodium(sodiumMg, highThresholdMg)
+        return when (grade) {
+            SodiumGrade.UNKNOWN -> "《中国食物成分表》未测该项钠含量，请结合包装配料表判断。"
+            SodiumGrade.SODIUM_FREE -> "非高钠！属国标「无钠」(≤5mg/100g)，减脂期放心吃。"
+            SodiumGrade.VERY_LOW -> "非高钠！属国标「极低钠」(≤40mg/100g)，不易引起水肿。"
+            SodiumGrade.LOW -> "非高钠！属国标「低钠」(≤120mg/100g)，日常食用较安全。"
+            SodiumGrade.MODERATE -> "中等钠（121~${highThresholdMg - 1}mg/100g），食堂打菜少淋汤汁。"
+            SodiumGrade.HIGH -> "高钠预警（≥${highThresholdMg}mg/100g）！每100g占全天上限约 ${((sodiumMg ?: 0f) / 20f).roundToInt()}%，易水肿涨秤。"
+        }
+    }
+}

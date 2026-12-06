@@ -1,0 +1,584 @@
+package com.watchdemo.sensor.ui
+
+import android.content.Context
+import android.os.VibrationEffect
+import android.os.Vibrator
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
+import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.EdgeButtonSize
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SegmentedCircularProgressIndicator
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TitleCard
+import androidx.wear.compose.material3.lazy.transformedHeight
+import com.watchdemo.sensor.R
+import com.watchdemo.sensor.data.FatLossCoach
+import com.watchdemo.sensor.data.FatLossMath
+import com.watchdemo.sensor.data.FitRepository
+import com.watchdemo.sensor.data.MicroWorkoutRoutine
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * Feature 1: "今天吃什么？帮我配一顿饭" — 1-tap Chinese school canteen combos
+ * matched to remaining calories & protein.
+ */
+@Composable
+fun MealPlannerScreen(
+    repository: FitRepository,
+    onBack: () -> Unit,
+) {
+    val profile by repository.profile.collectAsState()
+    val today by repository.todaySummary.collectAsState()
+    val weights by repository.weights.collectAsState()
+    val history by repository.history14d.collectAsState()
+    val energy = remember(profile, today, weights, history) {
+        FatLossMath.calculateAdaptiveEnergy(profile, today, weights, history)
+    }
+
+    val slots = listOf("早饭", "午饭", "晚饭")
+    var slotIdx by remember { mutableIntStateOf(1) }
+    val selectedSlot = slots[slotIdx]
+    val combos = remember(selectedSlot) {
+        FatLossCoach.canteenCombos.filter { it.slot == selectedSlot || (selectedSlot == "晚饭" && it.slot == "加餐") }
+    }
+
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberWatchTransformSpec()
+    val haptic = LocalHapticFeedback.current
+    var justLoggedTitle by remember { mutableStateOf<String?>(null) }
+
+    ScreenScaffold(
+        scrollState = listState,
+        contentPadding = PaddingValues(top = 30.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            item(key = "hdr") { WatchPageHeader(title = "帮我配一顿", transformation = SurfaceTransformation(spec), onBack = onBack) }
+
+            item(key = "remain") {
+                Text(
+                    text = "今天还能吃 ${energy.todayRemainingKcal} 大卡 · 点套餐直接记上",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (justLoggedTitle != null) {
+                item(key = "toast") {
+                    Card(
+                        onClick = { justLoggedTitle = null },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    ) {
+                        Text(
+                            text = "已记入：$justLoggedTitle",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            item(key = "slot") {
+                WatchExpressiveToggleGroup(
+                    options = slots,
+                    selectedIndex = slotIdx,
+                    onSelect = { slotIdx = it },
+                    modifier = Modifier.transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                )
+            }
+
+            items(combos, key = { it.id }) { combo ->
+                TitleCard(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        repository.addCanteenCombo(combo)
+                        justLoggedTitle = "${combo.title} (${combo.kcal}大卡)"
+                    },
+                    title = { Text("${combo.title} · ${combo.kcal}大卡", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Text(combo.itemsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "蛋白 ${combo.protein.roundToInt()}g · ${combo.reason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text("点卡片 → 就吃这套，直接记上", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Feature 2: "零食要跑几圈？" — Instant school tuck-shop reality check!
+ * Converts any snack or custom calorie value into 400m playground laps & walk minutes.
+ */
+@Composable
+fun BurnCalcScreen(
+    repository: FitRepository,
+    onBack: () -> Unit,
+) {
+    val profile by repository.profile.collectAsState()
+    val haptic = LocalHapticFeedback.current
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberWatchTransformSpec()
+
+    var selectedKcal by remember { mutableIntStateOf(495) }
+    var selectedName by remember { mutableStateOf("大包薯片 (约90g)") }
+    var selectedTip by remember { mutableStateOf("换成苹果/黄瓜，立省 400 大卡") }
+
+    val laps = FatLossCoach.kcalToTrackLaps(selectedKcal, profile.currentWeightKg)
+    val walkMin = FatLossCoach.kcalToWalkMinutes(selectedKcal, profile.currentWeightKg)
+
+    ScreenScaffold(
+        scrollState = listState,
+        contentPadding = PaddingValues(top = 30.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            item(key = "hdr") { WatchPageHeader(title = "要跑几圈？", transformation = SurfaceTransformation(spec), onBack = onBack) }
+
+            // Shocking Reality Check Result Card
+            item(key = "result") {
+                Card(
+                    onClick = {},
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(selectedName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onErrorContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "操场跑 ${"%.1f".format(Locale.US, laps)} 圈",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Text(
+                            text = "$selectedKcal 大卡 ≈ 快走 $walkMin 分钟",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = selectedTip,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+
+            // Custom Calorie Adjuster
+            item(key = "custom") {
+                val s1 = remember { MutableInteractionSource() }
+                val s2 = remember { MutableInteractionSource() }
+                ButtonGroup(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    spacing = 6.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    CenteredPillButton(
+                        text = "-100大卡",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedKcal = (selectedKcal - 100).coerceAtLeast(50)
+                            selectedName = "自定义热量"
+                            selectedTip = "每少吃 100 大卡 ≈ 少跑 3 圈操场"
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(s1),
+                        interactionSource = s1,
+                        textStyle = MaterialTheme.typography.labelMedium,
+                    )
+                    CenteredPillButton(
+                        text = "+100大卡",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedKcal = (selectedKcal + 100).coerceAtMost(1500)
+                            selectedName = "自定义热量"
+                            selectedTip = "每多吃 100 大卡 ≈ 多快走 18 分钟"
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(s2),
+                        interactionSource = s2,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        ),
+                        textStyle = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+
+            item(key = "list_hdr") {
+                ListHeader(transformation = SurfaceTransformation(spec)) {
+                    Text("点小卖部常见零食看看", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            items(FatLossCoach.snackTraps, key = { it.id }) { snack ->
+                val sLaps = FatLossCoach.kcalToTrackLaps(snack.kcal, profile.currentWeightKg)
+                FilledTonalButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedKcal = snack.kcal
+                        selectedName = "${snack.name} (${snack.portion})"
+                        selectedTip = snack.betterSwap
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    label = { Text("${snack.name} · ${snack.kcal}卡", style = MaterialTheme.typography.titleSmall, maxLines = 1) },
+                    secondaryLabel = { Text("约操场跑 ${"%.1f".format(Locale.US, sLaps)} 圈 · 钠${snack.sodiumMg}mg", maxLines = 1) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Feature 3: "课间/宿舍微运动计时器" — Zero heart-rate sensor battery drain!
+ * Pure timer + wrist vibration cues for work/rest intervals + auto-logs calories on finish.
+ */
+@Composable
+fun MicroWorkoutScreen(
+    repository: FitRepository,
+    onBack: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var activeRoutine by remember { mutableStateOf<MicroWorkoutRoutine?>(null) }
+
+    if (activeRoutine != null) {
+        MicroWorkoutTimerView(
+            routine = activeRoutine!!,
+            onFinish = {
+                repository.logMicroWorkout(activeRoutine!!)
+                vibrateWatch(ctx, isFinish = true)
+                activeRoutine = null
+            },
+            onCancel = { activeRoutine = null },
+        )
+        return
+    }
+
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberWatchTransformSpec()
+
+    ScreenScaffold(
+        scrollState = listState,
+        contentPadding = PaddingValues(top = 30.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            item(key = "hdr") { WatchPageHeader(title = "课间微运动", transformation = SurfaceTransformation(spec), onBack = onBack) }
+
+            item(key = "intro") {
+                Text(
+                    text = "不开耗电心率 · 震动提醒换动作",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            items(FatLossCoach.microWorkouts, key = { it.id }) { rt ->
+                FilledTonalButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        activeRoutine = rt
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    icon = {
+                        Icon(painterResource(R.drawable.ic_m3_play), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    },
+                    label = { Text("${rt.title} (${rt.totalSec / 60}分钟)", style = MaterialTheme.typography.titleSmall, maxLines = 1) },
+                    secondaryLabel = { Text("消耗约 ${rt.estKcal} 大卡 · ${rt.benefit}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MicroWorkoutTimerView(
+    routine: MicroWorkoutRoutine,
+    onFinish: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    var remainingSec by remember(routine.id) { mutableIntStateOf(routine.totalSec) }
+    var isPaused by remember(routine.id) { mutableStateOf(false) }
+
+    val elapsed = routine.totalSec - remainingSec
+    val cycle = (routine.workSec + routine.restSec).coerceAtLeast(1)
+    val inRest = routine.restSec > 0 && (elapsed % cycle) >= routine.workSec
+
+    LaunchedEffect(routine.id, isPaused) {
+        var lastRest = inRest
+        while (remainingSec > 0 && !isPaused) {
+            delay(1000L)
+            remainingSec -= 1
+            val nowElapsed = routine.totalSec - remainingSec
+            val nowRest = routine.restSec > 0 && (nowElapsed % cycle) >= routine.workSec
+            if (nowRest != lastRest && remainingSec > 0) {
+                vibrateWatch(ctx, isFinish = false)
+                lastRest = nowRest
+            }
+        }
+        if (remainingSec == 0) {
+            onFinish()
+        }
+    }
+
+    val progress = (elapsed.toFloat() / routine.totalSec.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val animProg by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "microProg",
+    )
+    val ringColor = if (inRest) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberWatchTransformSpec()
+
+    ScreenScaffold(
+        scrollState = listState,
+        contentPadding = PaddingValues(top = 30.dp, bottom = 68.dp, start = 8.dp, end = 8.dp),
+        edgeButton = {
+            EdgeButton(
+                onClick = { isPaused = !isPaused },
+                buttonSize = EdgeButtonSize.Small,
+            ) {
+                Text(if (isPaused) "继续计时" else "暂停", style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            item(key = "hdr") { WatchPageHeader(title = routine.title, transformation = SurfaceTransformation(spec), onBack = onCancel) }
+
+            item(key = "ring") {
+                Card(
+                    onClick = {},
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+                            SegmentedCircularProgressIndicator(
+                                segmentCount = 6,
+                                progress = { animProg.coerceAtLeast(0.03f) },
+                                modifier = Modifier.fillMaxSize(),
+                                strokeWidth = 8.dp,
+                                colors = ProgressIndicatorDefaults.colors(
+                                    indicatorColor = ringColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ),
+                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (inRest) "休息一下" else "坚持做！",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ringColor,
+                                )
+                                val mm = remainingSec / 60
+                                val ss = remainingSec % 60
+                                Text(
+                                    text = "%02d:%02d".format(Locale.US, mm, ss),
+                                    style = MaterialTheme.typography.displaySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (inRest) routine.cueRest else routine.cueWork,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ringColor,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+
+            item(key = "done_early") {
+                CenteredPillButton(
+                    text = "提前完成并记录",
+                    onClick = onFinish,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+private fun vibrateWatch(ctx: Context, isFinish: Boolean) {
+    val vib = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+    if (isFinish) {
+        vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 60, 80, 90), intArrayOf(0, 180, 0, 255), -1))
+    } else {
+        vib.vibrate(VibrationEffect.createOneShot(50L, 180))
+    }
+}
+
+/**
+ * Feature 4: "3步一看就懂 · 新手教程" — Crystal-clear plain-Chinese walkthrough
+ * so any student immediately understands how to use the watch app every day.
+ */
+@Composable
+fun TutorialScreen(
+    onOpenProfile: () -> Unit,
+    onOpenCanteen: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberWatchTransformSpec()
+
+    ScreenScaffold(
+        scrollState = listState,
+        contentPadding = PaddingValues(top = 30.dp, bottom = 68.dp, start = 8.dp, end = 8.dp),
+        edgeButton = {
+            EdgeButton(
+                onClick = onOpenCanteen,
+                buttonSize = EdgeButtonSize.Small,
+            ) {
+                Text("开始记第一餐", style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "hdr") { WatchPageHeader(title = "3步学会怎么用", transformation = SurfaceTransformation(spec), onBack = onBack) }
+
+            item(key = "s1") {
+                TitleCard(
+                    onClick = onOpenProfile,
+                    title = { Text("第 1 步：先填身高体重", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                ) {
+                    Text("填完年龄、身高和目标体重后，首页大圆环就会直接告诉你「今天还能吃多少大卡」。", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            item(key = "s2") {
+                TitleCard(
+                    onClick = onOpenCanteen,
+                    title = { Text("第 2 步：吃饭点一下就记", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Text("不知道食堂打啥？点「帮我配一顿」；想买零食？先看「要跑几圈」或输「69码」避坑！", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            item(key = "s3") {
+                TitleCard(
+                    onClick = onBack,
+                    title = { Text("第 3 步：每天做完首页 4 件事", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                ) {
+                    Text("①记饮食 ②喝够水 ③走动/微运动 ④别超热量。平时完全不用开后台，步数自动记、超级省电！", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}

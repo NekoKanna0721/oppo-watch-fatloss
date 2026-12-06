@@ -1,0 +1,32 @@
+# Gradle & Kotlin build caches
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Local environment / IDE files
+local.properties
+.idea/
+*.iml
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Keystores & compiled artifacts
+*.jks
+*.keystore
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Unrelated workspace directories outside this Android watch project
+wenku8-dpi-helper/
+wenku8-patched/
+wenku8-watch/

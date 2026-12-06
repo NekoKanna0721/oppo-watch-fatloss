@@ -50,6 +50,7 @@ import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.watchdemo.sensor.R
 import com.watchdemo.sensor.data.FatLossCoach
+import com.watchdemo.sensor.data.FatLossMath
 import com.watchdemo.sensor.data.FitRepository
 import com.watchdemo.sensor.data.WeightEntry
 import java.util.Locale
@@ -157,6 +158,12 @@ fun WeightScreen(
                             Text("已瘦 ${"%.1f".format(Locale.US, lostKg)} 公斤", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             Text("距目标还差 ${"%.1f".format(Locale.US, remainKg)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = FatLossMath.projectedGoalDateText(profile, latestKg),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
                     }
                 }
             }

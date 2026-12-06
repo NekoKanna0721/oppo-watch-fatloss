@@ -78,7 +78,14 @@ fun MealPlannerScreen(
     }
 
     val slots = listOf("早饭", "午饭", "晚饭")
-    var slotIdx by remember { mutableIntStateOf(1) }
+    val defaultIdx = remember {
+        when (com.watchdemo.sensor.data.MealSlot.currentByClock()) {
+            com.watchdemo.sensor.data.MealSlot.BREAKFAST -> 0
+            com.watchdemo.sensor.data.MealSlot.LUNCH -> 1
+            else -> 2
+        }
+    }
+    var slotIdx by remember { mutableIntStateOf(defaultIdx) }
     val selectedSlot = slots[slotIdx]
     val combos = remember(selectedSlot) {
         FatLossCoach.canteenCombos.filter { it.slot == selectedSlot || (selectedSlot == "晚饭" && it.slot == "加餐") }
@@ -102,11 +109,12 @@ fun MealPlannerScreen(
 
             item(key = "remain") {
                 Text(
-                    text = "今天还能吃 ${energy.todayRemainingKcal} 大卡 · 点套餐直接记上",
+                    text = "剩 ${energy.todayRemainingKcal} 大卡 · 点套餐直接记",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
+                    maxLines = 1,
                 )
             }
 
@@ -140,13 +148,21 @@ fun MealPlannerScreen(
             }
 
             items(combos, key = { it.id }) { combo ->
+                val fitsBudget = combo.kcal <= energy.todayRemainingKcal + 40
+                val fitBadge = if (fitsBudget) "✓ 刚好够吃" else "会略超余额"
                 TitleCard(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         repository.addCanteenCombo(combo)
                         justLoggedTitle = "${combo.title} (${combo.kcal}大卡)"
                     },
-                    title = { Text("${combo.title} · ${combo.kcal}大卡", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    title = {
+                        Text(
+                            text = "${combo.title} · ${combo.kcal}卡",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (fitsBudget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, spec),
@@ -156,12 +172,12 @@ fun MealPlannerScreen(
                     Text(combo.itemsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "蛋白 ${combo.protein.roundToInt()}g · ${combo.reason}",
+                        text = "$fitBadge · 蛋白 ${combo.protein.roundToInt()}g · ${combo.reason}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (fitsBudget) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("点卡片 → 就吃这套，直接记上", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    Text("点卡片 → 就吃这套，直接记上", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -520,6 +536,8 @@ private fun vibrateWatch(ctx: Context, isFinish: Boolean) {
 fun TutorialScreen(
     onOpenProfile: () -> Unit,
     onOpenCanteen: () -> Unit,
+    onOpenBurnCalc: () -> Unit,
+    onOpenWeekly: () -> Unit,
     onBack: () -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
@@ -533,50 +551,70 @@ fun TutorialScreen(
                 onClick = onOpenCanteen,
                 buttonSize = EdgeButtonSize.Small,
             ) {
-                Text("开始记第一餐", style = MaterialTheme.typography.labelLarge)
+                Text("开始记第一餐", style = MaterialTheme.typography.labelMedium)
             }
         },
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            item(key = "hdr") { WatchPageHeader(title = "3步学会怎么用", transformation = SurfaceTransformation(spec), onBack = onBack) }
+            item(key = "hdr") { WatchPageHeader(title = "一天怎么用", transformation = SurfaceTransformation(spec), onBack = onBack) }
 
             item(key = "s1") {
                 TitleCard(
                     onClick = onOpenProfile,
-                    title = { Text("第 1 步：先填身高体重", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    title = { Text("① 首次打开：填身高体重", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 ) {
-                    Text("填完年龄、身高和目标体重后，首页大圆环就会直接告诉你「今天还能吃多少大卡」。", style = MaterialTheme.typography.bodySmall)
+                    Text("只填一次！软件自动算出你「今天还能吃多少卡」，以及早/午/晚每餐预算。", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(3.dp))
+                    Text("点我直接去设置 →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
 
             item(key = "s2") {
                 TitleCard(
                     onClick = onOpenCanteen,
-                    title = { Text("第 2 步：吃饭点一下就记", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary) },
+                    title = { Text("② 食堂打饭：点「记餐」", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                 ) {
-                    Text("不知道食堂打啥？点「帮我配一顿」；想买零食？先看「要跑几圈」或输「69码」避坑！", style = MaterialTheme.typography.bodySmall)
+                    Text("选早/午/晚饭 → 挑 70 款食堂菜，菜油大点「去油」；常吃的点★收藏，以后 1 秒记完！", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(3.dp))
+                    Text("点我直接进食堂 →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 }
             }
 
             item(key = "s3") {
                 TitleCard(
-                    onClick = onBack,
-                    title = { Text("第 3 步：每天做完首页 4 件事", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary) },
+                    onClick = onOpenBurnCalc,
+                    title = { Text("③ 课间买零食：先查跑几圈", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Text("想买奶茶薯片前先看「要跑操场几圈」或查「69码」，实在饿了喝水或吃苹果！", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(3.dp))
+                    Text("点我算零食圈数 →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            item(key = "s4") {
+                TitleCard(
+                    onClick = onOpenWeekly,
+                    title = { Text("④ 晚上/周末：看周报与围度", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                 ) {
-                    Text("①记饮食 ②喝够水 ③走动/微运动 ④别超热量。平时完全不用开后台，步数自动记、超级省电！", style = MaterialTheme.typography.bodySmall)
+                    Text("平时完全不用后台挂着！步数自动计，周末记一次体重或腰围看真实减脂进度。", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(3.dp))
+                    Text("点我看 7 天周报 →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                 }
             }
         }

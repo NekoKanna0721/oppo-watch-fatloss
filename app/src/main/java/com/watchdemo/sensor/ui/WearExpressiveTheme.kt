@@ -53,11 +53,13 @@ import com.watchdemo.sensor.R
 enum class WatchRoute {
     HOME,
     CANTEEN,
+    FAVORITES,
     QUICK_KCAL,
     MEAL_PLANNER,
     BURN_CALC,
     MICRO_WORKOUT,
     WEEKLY_REPORT,
+    BODY_FAT,
     ACTIVITY,
     WEIGHT,
     FOOD,

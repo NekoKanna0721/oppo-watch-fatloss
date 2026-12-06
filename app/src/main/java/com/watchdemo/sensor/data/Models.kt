@@ -16,6 +16,29 @@ enum class SodiumGrade(val label: String, val standardNote: String) {
     HIGH("高钠预警", "易引起钠水潴留与次日假性涨重"),
 }
 
+enum class MealSlot(val label: String, val budgetRatio: Float) {
+    BREAKFAST("早饭", 0.25f),
+    LUNCH("午饭", 0.35f),
+    DINNER("晚饭", 0.30f),
+    SNACK("加餐", 0.10f);
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): MealSlot {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: LUNCH
+        }
+
+        fun currentByClock(): MealSlot {
+            val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            return when (h) {
+                in 5..10 -> BREAKFAST
+                in 11..14 -> LUNCH
+                in 17..20 -> DINNER
+                else -> SNACK
+            }
+        }
+    }
+}
+
 enum class CanteenOilMode(val shortLabel: String, val detail: String) {
     NORMAL("正常", "按食堂常规油盐计算"),
     RINSE_OIL("涮油去皮", "去皮/过水涮油：热量-20% 钠-30%"),
@@ -95,6 +118,30 @@ data class DietLogEntry(
     val carbs: Float,
     val sodiumMg: Int,
     val barcode: String? = null,
+    val mealSlot: MealSlot = MealSlot.LUNCH,
+)
+
+data class FavoriteMeal(
+    val id: Long,
+    val title: String,
+    val grams: Int,
+    val kcal: Int,
+    val protein: Float,
+    val fat: Float,
+    val carbs: Float,
+    val sodiumMg: Int,
+    val defaultSlot: MealSlot = MealSlot.LUNCH,
+    val useCount: Int = 1,
+)
+
+data class BodyMetricEntry(
+    val id: Long,
+    val dateKey: String,
+    val timestampMs: Long,
+    val waistCm: Float,
+    val neckCm: Float,
+    val hipCm: Float,
+    val bodyFatPct: Float,
 )
 
 data class WorkoutSession(
@@ -132,7 +179,10 @@ data class TodaySummary(
     val workoutMinutes: Int = 0,
     val dietLogs: List<DietLogEntry> = emptyList(),
     val workouts: List<WorkoutSession> = emptyList(),
-)
+) {
+    fun kcalForSlot(slot: MealSlot): Int = dietLogs.filter { it.mealSlot == slot }.sumOf { it.kcal }
+    fun countForSlot(slot: MealSlot): Int = dietLogs.count { it.mealSlot == slot }
+}
 
 data class FastingState(
     val isFasting: Boolean = false,

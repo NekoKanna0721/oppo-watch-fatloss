@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,7 +34,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -57,9 +59,9 @@ import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.watchdemo.sensor.R
 import com.watchdemo.sensor.data.CanteenCatalog
-import com.watchdemo.sensor.data.FatLossCoach
 import com.watchdemo.sensor.data.FatLossMath
 import com.watchdemo.sensor.data.FitRepository
+import com.watchdemo.sensor.data.MealSlot
 import com.watchdemo.sensor.service.WorkoutStateHolder
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -69,17 +71,19 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeScreen(
     repository: FitRepository,
+    onOpenCanteenForSlot: (MealSlot) -> Unit,
     onNavigate: (WatchRoute) -> Unit,
 ) {
     val profile by repository.profile.collectAsState()
     val today by repository.todaySummary.collectAsState()
     val weights by repository.weights.collectAsState()
     val history14d by repository.history14d.collectAsState()
-    val yesterdayNa by repository.yesterdaySodiumMg.collectAsState()
+    val favorites by repository.favorites.collectAsState()
+    val bodyMetrics by repository.bodyMetrics.collectAsState()
+    val streakDays by repository.streakDays.collectAsState()
     val dbStats by repository.dbStats.collectAsState()
     val currentPalette by MonetThemeStore.palette.collectAsState()
 
-    // Lightweight 60s foreground tick so real-time burned-so-far stays accurate while viewing
     val minuteTick by produceState(initialValue = 0) {
         while (true) {
             delay(60_000L)
@@ -87,11 +91,9 @@ fun HomeScreen(
         }
     }
 
+    val currentSlot = remember(minuteTick) { MealSlot.currentByClock() }
     val energy = remember(profile, today, weights, history14d, minuteTick) {
         FatLossMath.calculateAdaptiveEnergy(profile, today, weights, history14d)
-    }
-    val advice = remember(profile, today, energy, weights, yesterdayNa) {
-        FatLossCoach.buildCampusAdvice(profile, today, energy, weights, yesterdayNa)
     }
 
     val remain = energy.todayRemainingKcal
@@ -101,12 +103,51 @@ fun HomeScreen(
     val proteinRatio = (today.intakeProtein / energy.proteinTargetG.coerceAtLeast(1)).coerceIn(0f, 1f)
     val waterRatio = (today.waterMl / 1500f).coerceIn(0f, 1f)
 
-    // Auto 4-step daily mission progress
-    val doneDiet = today.intakeKcal > 0
-    val doneWater = today.waterMl >= 1500
-    val doneMove = today.dailySteps >= 5000L || today.workoutKcal >= 30
-    val doneBudget = !isOver && today.intakeSodiumMg < 2000
-    val doneCount = listOf(doneDiet, doneWater, doneMove, doneBudget).count { it }
+    // Crystal-clear 1-action guide telling the user EXACTLY what to do right now
+    val currentSlotEaten = today.kcalForSlot(currentSlot)
+    val currentSlotBudget = FatLossMath.mealSlotBudget(energy.todayTargetKcal, currentSlot)
+    val (guideTitle, guideDesc, guideCta, guideAction) = remember(
+        currentSlot, currentSlotEaten, currentSlotBudget, remain, today.waterMl, today.intakeSodiumMg, weights.size
+    ) {
+        when {
+            today.intakeSodiumMg >= 1800 -> Quad(
+                "现在先做：多喝水排盐",
+                "今天已吃盐偏高（钠${today.intakeSodiumMg}mg），防明天水肿涨秤",
+                "点此喝水 +1杯 →",
+                { repository.addWater(250) },
+            )
+            isOver -> Quad(
+                "今天吃超了，动 3 分钟就好",
+                "已多吃 ${abs(remain)} 大卡，来组宿舍微运动平衡一下",
+                "点此做课间微运动 →",
+                { onNavigate(WatchRoute.MICRO_WORKOUT) },
+            )
+            currentSlotEaten == 0 && currentSlot != MealSlot.SNACK -> Quad(
+                "现在该做：记一下${currentSlot.label}",
+                "${currentSlot.label}建议吃 ${currentSlotBudget} 大卡以内，点食堂菜 1 秒记完",
+                "去记${currentSlot.label}（70款食堂菜）→",
+                { onOpenCanteenForSlot(currentSlot) },
+            )
+            today.waterMl < 750 -> Quad(
+                "现在该做：顺手喝杯水",
+                "今天只喝了 ${today.waterMl}ml，喝水能明显减少嘴馋",
+                "点此直接 +250ml →",
+                { repository.addWater(250) },
+            )
+            weights.isEmpty() -> Quad(
+                "顺手做：记一次初始体重",
+                "记下当前体重，解锁体重曲线与达标日期预测",
+                "去记体重 →",
+                { onNavigate(WatchRoute.WEIGHT) },
+            )
+            else -> Quad(
+                "今日节奏很稳！还剩 $remain 卡",
+                "想买零食前先查「要跑几圈」，或看 4 步使用指南",
+                "看一天怎么用（4步图解）→",
+                { onNavigate(WatchRoute.TUTORIAL) },
+            )
+        }
+    }
 
     val animCal by animateFloatAsState(
         targetValue = calRatio,
@@ -142,7 +183,7 @@ fun HomeScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            // 1. Live Workout Banner (only shows while active)
+            // 1. Live Workout Banner
             item(key = "live_workout") {
                 ActiveWorkoutPill(
                     spec = spec,
@@ -151,7 +192,7 @@ fun HomeScreen(
                 )
             }
 
-            // 2. Monet Hero Card: First viewport shows BOTH "今天还能吃" AND "已吃 / 已消耗 / 步数"
+            // 2. Monet Hero Card: Viewport 1 shows Remaining + Eaten + Burned + Steps
             item(key = "hero") {
                 Card(
                     onClick = {
@@ -206,27 +247,15 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            HeroMiniStat(
-                                label = "已吃",
-                                value = "${today.intakeKcal}",
-                                valueColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                            HeroMiniStat(
-                                label = "已消耗",
-                                value = "${energy.burnedSoFarKcal}",
-                                valueColor = MaterialTheme.colorScheme.secondary,
-                            )
-                            HeroMiniStat(
-                                label = "步数",
-                                value = "${today.dailySteps}",
-                                valueColor = MaterialTheme.colorScheme.tertiary,
-                            )
+                            HeroMiniStat(label = "已吃", value = "${today.intakeKcal}", valueColor = MaterialTheme.colorScheme.onSurface)
+                            HeroMiniStat(label = "已消耗", value = "${energy.burnedSoFarKcal}", valueColor = MaterialTheme.colorScheme.secondary)
+                            HeroMiniStat(label = "步数", value = "${today.dailySteps}", valueColor = MaterialTheme.colorScheme.tertiary)
                         }
                     }
                 }
             }
 
-            // 3. Dead-Centered Expressive Quick Action Buttons (Immediately visible on viewport 1!)
+            // 3. Time-Aware 1-Tap Quick Action Buttons (Fits cleanly on viewport 1!)
             item(key = "quick_actions") {
                 val eatSource = remember { MutableInteractionSource() }
                 val waterSource = remember { MutableInteractionSource() }
@@ -239,10 +268,10 @@ fun HomeScreen(
                     transformation = SurfaceTransformation(spec),
                 ) {
                     CenteredPillButton(
-                        text = "食堂记餐",
+                        text = "记${currentSlot.label}",
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNavigate(WatchRoute.CANTEEN)
+                            onOpenCanteenForSlot(currentSlot)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -273,7 +302,88 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Real-Time Burn & Deficit Ledger Card (Plain Chinese!)
+            // 4. "现在一步怎么做" Crystal-Clear Next Action Card (Solves "不知道怎么用"!)
+            item(key = "next_step") {
+                TitleCard(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        guideAction()
+                    },
+                    title = { Text(guideTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                ) {
+                    Text(guideDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(4.dp))
+                    Text(guideCta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // 5. 4-Meal Diary Card (OpenNutriTracker / MacroTracker style — tap any meal to log!)
+            item(key = "meal_diary") {
+                Card(
+                    onClick = { onOpenCanteenForSlot(currentSlot) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec),
+                    transformation = SurfaceTransformation(spec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("今日四餐账本", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("点哪餐记哪餐", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        MealSlot.entries.forEach { slot ->
+                            val eaten = today.kcalForSlot(slot)
+                            val budget = FatLossMath.mealSlotBudget(energy.todayTargetKcal, slot)
+                            val isNow = slot == currentSlot
+                            val overSlot = eaten > budget + 40
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isNow) MaterialTheme.colorScheme.surfaceContainerHigh
+                                        else MaterialTheme.colorScheme.surfaceContainerLow
+                                    )
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenCanteenForSlot(slot)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (isNow) "${slot.label} · 当前" else slot.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (isNow) FontWeight.Bold else FontWeight.Medium,
+                                )
+                                Text(
+                                    text = if (eaten > 0) "${eaten}/${budget}卡" else "0/${budget}卡 +",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        overSlot -> MaterialTheme.colorScheme.error
+                                        eaten > 0 -> MaterialTheme.colorScheme.secondary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Real-Time Burn Ledger + Streak Days
             item(key = "burn_ledger") {
                 val fullDayDeficit = energy.effectiveTdeeKcal - today.intakeKcal
                 val estFatG = (fullDayDeficit / 7.7f).roundToInt()
@@ -286,7 +396,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
@@ -313,20 +423,20 @@ fun HomeScreen(
                             ),
                         )
                         Text(
-                            text = "自然基础 ${energy.naturalBurnSoFarKcal} + 步数 ${energy.stepBurnKcal} + 运动 ${energy.workoutBurnKcal}",
+                            text = "自然 ${energy.naturalBurnSoFarKcal} + 步数 ${energy.stepBurnKcal} + 运动 ${energy.workoutBurnKcal}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = "全天预计消耗 ${energy.effectiveTdeeKcal} 大卡 · 减脂目标 ${energy.todayTargetKcal} 大卡",
+                            text = "全天预计 ${energy.effectiveTdeeKcal} 卡 · 连续打卡 ${streakDays} 天",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
                             text = if (fullDayDeficit >= 0) {
-                                "当前热量缺口 ${fullDayDeficit} 大卡（约合 ${estFatG}g 脂肪）"
+                                "今日热量缺口 ${fullDayDeficit} 大卡（约合 ${estFatG}g 脂肪）"
                             } else {
-                                "今日摄入已超全天消耗 ${abs(fullDayDeficit)} 大卡"
+                                "已超全天消耗 ${abs(fullDayDeficit)} 大卡"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (fullDayDeficit >= 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
@@ -335,39 +445,10 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Beginner-Friendly "今天要做这4件事" Auto-Mission Card
-            item(key = "mission4") {
-                Card(
-                    onClick = { onNavigate(WatchRoute.TUTORIAL) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("今日 4 步减脂任务", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                            Text("$doneCount / 4", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        }
-                        MissionLine(done = doneDiet, text = "记下今天吃的饭 (${today.intakeKcal}大卡)")
-                        MissionLine(done = doneWater, text = "喝够 6 杯水 (${today.waterMl}/1500ml)")
-                        MissionLine(done = doneMove, text = "走够 5000 步或运动 (${today.dailySteps}步)")
-                        MissionLine(done = doneBudget, text = "不超热量且少吃咸 (钠${today.intakeSodiumMg}mg)")
-                        Spacer(Modifier.height(2.dp))
-                        Text("不会用？点此看 3 步新手教程 →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                    }
-                }
-            }
-
-            // 6. Protein & Water Bars
+            // 7. Protein & Water Bars
             item(key = "bars") {
                 Card(
-                    onClick = { onNavigate(WatchRoute.CANTEEN) },
+                    onClick = { onOpenCanteenForSlot(currentSlot) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -391,40 +472,12 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Plain-Chinese Campus Advice Card
-            item(key = "coach") {
-                val (cardBg, accentFg) = when (advice.tone) {
-                    "CORAL" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.error
-                    "GOLD" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.tertiary
-                    "BLUE" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.secondary
-                    else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
-                }
-                TitleCard(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val route = WatchRoute.entries.firstOrNull { it.name == advice.ctaTarget } ?: WatchRoute.CANTEEN
-                        onNavigate(route)
-                    },
-                    title = { Text("${advice.badge} · ${advice.headline}", style = MaterialTheme.typography.titleSmall, color = accentFg) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                ) {
-                    Text(advice.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(4.dp))
-                    Text("点此 → ${advice.ctaLabel}", style = MaterialTheme.typography.labelMedium, color = accentFg, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // 8. Practical Student Tools (Plain Chinese, zero jargon!)
-            item(key = "nav_hdr") {
+            // === GROUP 1: 吃什么 & 查热量 ===
+            item(key = "grp1_hdr") {
                 ListHeader(transformation = SurfaceTransformation(spec)) {
-                    Text("常用校园功能", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("一、吃什么 & 查热量", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
             }
-
             item(key = "nav_canteen") {
                 HomeNavPill(
                     title = "食堂热量大全 (${CanteenCatalog.items.size}种)",
@@ -433,15 +486,26 @@ fun HomeScreen(
                     iconTint = MaterialTheme.colorScheme.primary,
                     spec = spec,
                     transform = SurfaceTransformation(spec),
-                    onClick = { onNavigate(WatchRoute.CANTEEN) },
+                    onClick = { onOpenCanteenForSlot(currentSlot) },
+                )
+            }
+            item(key = "nav_favorites") {
+                HomeNavPill(
+                    title = "我常吃 & 复制昨天",
+                    subtitle = if (favorites.isNotEmpty()) "已存 ${favorites.size} 款常吃菜 · 1秒复刻" else "收藏常吃菜 · 一键复制昨天饮食",
+                    iconRes = R.drawable.ic_m3_favorite,
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.FAVORITES) },
                 )
             }
             item(key = "nav_mealplan") {
                 HomeNavPill(
                     title = "帮我配一顿饭",
-                    subtitle = "早/午/晚食堂套餐 · 点一下就记",
+                    subtitle = "按剩余热量标出最适合的食堂套餐",
                     iconRes = R.drawable.ic_m3_sparkle,
-                    iconTint = MaterialTheme.colorScheme.secondary,
+                    iconTint = MaterialTheme.colorScheme.primary,
                     spec = spec,
                     transform = SurfaceTransformation(spec),
                     onClick = { onNavigate(WatchRoute.MEAL_PLANNER) },
@@ -450,7 +514,7 @@ fun HomeScreen(
             item(key = "nav_quick_kcal") {
                 HomeNavPill(
                     title = "手输大卡 / 千焦快记",
-                    subtitle = "看包装直接输热量 · 2秒记完",
+                    subtitle = "看包装袋直接输 · 千焦自动换大卡",
                     iconRes = R.drawable.ic_m3_add,
                     iconTint = MaterialTheme.colorScheme.tertiary,
                     spec = spec,
@@ -461,12 +525,52 @@ fun HomeScreen(
             item(key = "nav_burn") {
                 HomeNavPill(
                     title = "零食要跑几圈？",
-                    subtitle = "薯片奶茶折算操场圈数 · 瞬间劝退",
+                    subtitle = "奶茶薯片折算操场圈数 · 瞬间劝退",
                     iconRes = R.drawable.ic_m3_fire,
                     iconTint = MaterialTheme.colorScheme.error,
                     spec = spec,
                     transform = SurfaceTransformation(spec),
                     onClick = { onNavigate(WatchRoute.BURN_CALC) },
+                )
+            }
+            item(key = "nav_barcode") {
+                HomeNavPill(
+                    title = "小卖部 69 码查零食",
+                    subtitle = "${dbStats.second}款包装零食 · 查热量查钠",
+                    iconRes = R.drawable.ic_m3_barcode,
+                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.BARCODE) },
+                )
+            }
+            item(key = "nav_food") {
+                HomeNavPill(
+                    title = "能不能吃？查食材",
+                    subtitle = "${dbStats.first}种国标食物 · 红绿灯防踩雷",
+                    iconRes = R.drawable.ic_m3_search,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.FOOD) },
+                )
+            }
+
+            // === GROUP 2: 动起来 & 看变化 ===
+            item(key = "grp2_hdr") {
+                ListHeader(transformation = SurfaceTransformation(spec)) {
+                    Text("二、动起来 & 看变化", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                }
+            }
+            item(key = "nav_activity") {
+                HomeNavPill(
+                    title = "体育课 / 步数 / 心率",
+                    subtitle = "今日 ${today.dailySteps} 步 · 省电补录运动",
+                    iconRes = R.drawable.ic_m3_steps,
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.ACTIVITY) },
                 )
             }
             item(key = "nav_micro") {
@@ -491,49 +595,46 @@ fun HomeScreen(
                     onClick = { onNavigate(WatchRoute.WEEKLY_REPORT) },
                 )
             }
-            item(key = "nav_barcode") {
-                HomeNavPill(
-                    title = "小卖部 69 码查零食",
-                    subtitle = "${dbStats.second}款零食 · 千焦自动换大卡",
-                    iconRes = R.drawable.ic_m3_barcode,
-                    iconTint = MaterialTheme.colorScheme.tertiary,
-                    spec = spec,
-                    transform = SurfaceTransformation(spec),
-                    onClick = { onNavigate(WatchRoute.BARCODE) },
-                )
-            }
-            item(key = "nav_food") {
-                HomeNavPill(
-                    title = "能不能吃？查食物",
-                    subtitle = "${dbStats.first}种食物 · 红绿灯查盐查热量",
-                    iconRes = R.drawable.ic_m3_search,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    spec = spec,
-                    transform = SurfaceTransformation(spec),
-                    onClick = { onNavigate(WatchRoute.FOOD) },
-                )
-            }
-            item(key = "nav_activity") {
-                HomeNavPill(
-                    title = "体育课 / 步数 / 心率",
-                    subtitle = "今日 ${today.dailySteps} 步 · 零耗电补录运动",
-                    iconRes = R.drawable.ic_m3_steps,
-                    iconTint = MaterialTheme.colorScheme.secondary,
-                    spec = spec,
-                    transform = SurfaceTransformation(spec),
-                    onClick = { onNavigate(WatchRoute.ACTIVITY) },
-                )
-            }
             item(key = "nav_weight") {
                 val latestW = weights.firstOrNull()?.weightKg ?: profile.currentWeightKg
                 HomeNavPill(
-                    title = "体重记录 & 勋章",
-                    subtitle = "当前 ${"%.1f".format(Locale.US, latestW)} 公斤 · 目标 ${"%.1f".format(Locale.US, profile.targetWeightKg)}",
+                    title = "体重曲线 & 勋章",
+                    subtitle = "当前 ${"%.1f".format(Locale.US, latestW)}kg · 目标 ${"%.1f".format(Locale.US, profile.targetWeightKg)}kg",
                     iconRes = R.drawable.ic_m3_scale,
                     iconTint = MaterialTheme.colorScheme.primary,
                     spec = spec,
                     transform = SurfaceTransformation(spec),
                     onClick = { onNavigate(WatchRoute.WEIGHT) },
+                )
+            }
+            item(key = "nav_bodyfat") {
+                val latestBf = bodyMetrics.firstOrNull()
+                HomeNavPill(
+                    title = "体脂率 & 腰围分析",
+                    subtitle = if (latestBf != null) "体脂 ${"%.1f".format(Locale.US, latestBf.bodyFatPct)}% · 腰围 ${"%.0f".format(Locale.US, latestBf.waistCm)}cm" else "软尺算体脂率 · 腰高比看肚子",
+                    iconRes = R.drawable.ic_m3_monitor_heart,
+                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.BODY_FAT) },
+                )
+            }
+
+            // === GROUP 3: 教程与外观设置 ===
+            item(key = "grp3_hdr") {
+                ListHeader(transformation = SurfaceTransformation(spec)) {
+                    Text("三、使用教程 & 设置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+                }
+            }
+            item(key = "nav_tut") {
+                HomeNavPill(
+                    title = "一天怎么用？4步图解",
+                    subtitle = "早上→食堂→零食→睡前，一看就懂",
+                    iconRes = R.drawable.ic_m3_book,
+                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.TUTORIAL) },
                 )
             }
             item(key = "nav_monet") {
@@ -597,20 +698,11 @@ fun HomeScreen(
                     onClick = { onNavigate(WatchRoute.PROFILE) },
                 )
             }
-            item(key = "nav_tut") {
-                HomeNavPill(
-                    title = "新手 3 步使用教程",
-                    subtitle = "看不懂点这里 · 10秒看明白",
-                    iconRes = R.drawable.ic_m3_book,
-                    iconTint = MaterialTheme.colorScheme.tertiary,
-                    spec = spec,
-                    transform = SurfaceTransformation(spec),
-                    onClick = { onNavigate(WatchRoute.TUTORIAL) },
-                )
-            }
         }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun HeroMiniStat(
@@ -632,29 +724,6 @@ private fun HeroMiniStat(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
-        )
-    }
-}
-
-@Composable
-private fun MissionLine(done: Boolean, text: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text(
-            text = if (done) "✓" else "○",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

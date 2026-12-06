@@ -12,8 +12,8 @@ android {
         applicationId = "com.watchdemo.sensor"
         minSdk = 30
         targetSdk = 30
-        versionCode = 8
-        versionName = "7.0.0"
+        versionCode = 9
+        versionName = "8.0.0"
 
         ndk {
             abiFilters += listOf("armeabi-v7a")

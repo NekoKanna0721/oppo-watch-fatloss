@@ -30,11 +30,14 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.TimeText
 import com.watchdemo.sensor.data.FitRepository
+import com.watchdemo.sensor.data.MealSlot
 import com.watchdemo.sensor.service.HomeSensorHelper
 import com.watchdemo.sensor.ui.ActivityScreen
 import com.watchdemo.sensor.ui.BarcodeScreen
+import com.watchdemo.sensor.ui.BodyFatScreen
 import com.watchdemo.sensor.ui.BurnCalcScreen
 import com.watchdemo.sensor.ui.CanteenScreen
+import com.watchdemo.sensor.ui.FavoritesScreen
 import com.watchdemo.sensor.ui.FoodScreen
 import com.watchdemo.sensor.ui.HomeScreen
 import com.watchdemo.sensor.ui.MealPlannerScreen
@@ -56,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: FitRepository
     private lateinit var homeSensorHelper: HomeSensorHelper
     private val currentRouteFlow = MutableStateFlow(WatchRoute.HOME)
+    private val canteenSlotFlow = MutableStateFlow(MealSlot.currentByClock())
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -77,10 +81,15 @@ class MainActivity : ComponentActivity() {
                 ) {
                     WearAppRouter(
                         routeFlow = currentRouteFlow,
+                        canteenSlotFlow = canteenSlotFlow,
                         repository = repository,
                         sensorHelper = homeSensorHelper,
                         hasPermissions = ::hasSensorPermissions,
                         onRequestPermissions = ::requestSensorPermissions,
+                        onOpenCanteenForSlot = { slot ->
+                            canteenSlotFlow.value = slot
+                            currentRouteFlow.value = WatchRoute.CANTEEN
+                        },
                         onNavigate = { target -> currentRouteFlow.value = target },
                     )
                 }
@@ -178,13 +187,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun WearAppRouter(
     routeFlow: MutableStateFlow<WatchRoute>,
+    canteenSlotFlow: MutableStateFlow<MealSlot>,
     repository: FitRepository,
     sensorHelper: HomeSensorHelper,
     hasPermissions: () -> Boolean,
     onRequestPermissions: () -> Unit,
+    onOpenCanteenForSlot: (MealSlot) -> Unit,
     onNavigate: (WatchRoute) -> Unit,
 ) {
     val route by routeFlow.collectAsState()
+    val canteenSlot by canteenSlotFlow.collectAsState()
 
     BackHandler(enabled = route != WatchRoute.HOME) {
         onNavigate(WatchRoute.HOME)
@@ -207,12 +219,19 @@ private fun WearAppRouter(
         when (target) {
             WatchRoute.HOME -> HomeScreen(
                 repository = repository,
+                onOpenCanteenForSlot = onOpenCanteenForSlot,
                 onNavigate = onNavigate,
             )
             WatchRoute.CANTEEN -> CanteenScreen(
                 repository = repository,
+                initialSlot = canteenSlot,
                 onOpenFoodSearch = { onNavigate(WatchRoute.FOOD) },
                 onOpenQuickKcal = { onNavigate(WatchRoute.QUICK_KCAL) },
+                onOpenFavorites = { onNavigate(WatchRoute.FAVORITES) },
+                onBack = { onNavigate(WatchRoute.HOME) },
+            )
+            WatchRoute.FAVORITES -> FavoritesScreen(
+                repository = repository,
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
             WatchRoute.QUICK_KCAL -> QuickKcalScreen(
@@ -235,12 +254,18 @@ private fun WearAppRouter(
                 repository = repository,
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
+            WatchRoute.BODY_FAT -> BodyFatScreen(
+                repository = repository,
+                onBack = { onNavigate(WatchRoute.HOME) },
+            )
             WatchRoute.MONET_THEME -> MonetThemeScreen(
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
             WatchRoute.TUTORIAL -> TutorialScreen(
                 onOpenProfile = { onNavigate(WatchRoute.PROFILE) },
-                onOpenCanteen = { onNavigate(WatchRoute.CANTEEN) },
+                onOpenCanteen = { onOpenCanteenForSlot(MealSlot.currentByClock()) },
+                onOpenBurnCalc = { onNavigate(WatchRoute.BURN_CALC) },
+                onOpenWeekly = { onNavigate(WatchRoute.WEEKLY_REPORT) },
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
             WatchRoute.ACTIVITY -> ActivityScreen(

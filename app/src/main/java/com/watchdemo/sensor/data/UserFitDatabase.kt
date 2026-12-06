@@ -9,7 +9,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     "user_fit_v1.db",
     null,
-    3,
+    4,
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -52,7 +52,8 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
                 fat REAL NOT NULL,
                 carbs REAL NOT NULL,
                 sodium_mg INTEGER NOT NULL,
-                barcode TEXT
+                barcode TEXT,
+                meal_slot TEXT NOT NULL DEFAULT 'LUNCH'
             )
             """.trimIndent()
         )
@@ -104,6 +105,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         )
         createV2Tables(db)
         createV3Tables(db)
+        createV4Tables(db)
     }
 
     private fun createV2Tables(db: SQLiteDatabase) {
@@ -151,12 +153,60 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_rhr_ts ON resting_hr(timestamp_ms DESC)")
     }
 
+    private fun createV4Tables(db: SQLiteDatabase) {
+        var hasMealSlot = false
+        db.rawQuery("PRAGMA table_info(diet_logs)", null).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == "meal_slot") {
+                    hasMealSlot = true
+                    break
+                }
+            }
+        }
+        if (!hasMealSlot) {
+            db.execSQL("ALTER TABLE diet_logs ADD COLUMN meal_slot TEXT NOT NULL DEFAULT 'LUNCH'")
+        }
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS favorite_meals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT UNIQUE NOT NULL,
+                grams INTEGER NOT NULL,
+                kcal INTEGER NOT NULL,
+                protein REAL NOT NULL,
+                fat REAL NOT NULL,
+                carbs REAL NOT NULL,
+                sodium_mg INTEGER NOT NULL,
+                default_slot TEXT NOT NULL,
+                use_count INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS body_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date_key TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                waist_cm REAL NOT NULL,
+                neck_cm REAL NOT NULL,
+                hip_cm REAL NOT NULL,
+                body_fat_pct REAL NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_body_metrics_ts ON body_metrics(timestamp_ms DESC)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createV2Tables(db)
         }
         if (oldVersion < 3) {
             createV3Tables(db)
+        }
+        if (oldVersion < 4) {
+            createV4Tables(db)
         }
     }
 
@@ -236,6 +286,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
             put("carbs", entry.carbs)
             put("sodium_mg", entry.sodiumMg)
             if (entry.barcode != null) put("barcode", entry.barcode)
+            put("meal_slot", entry.mealSlot.name)
         }
         return writableDatabase.insert("diet_logs", null, cv)
     }
@@ -248,7 +299,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         val list = mutableListOf<DietLogEntry>()
         readableDatabase.rawQuery(
             """
-            SELECT id, date_key, timestamp_ms, name, grams, kcal, protein, fat, carbs, sodium_mg, barcode
+            SELECT id, date_key, timestamp_ms, name, grams, kcal, protein, fat, carbs, sodium_mg, barcode, meal_slot
             FROM diet_logs WHERE date_key = ? ORDER BY timestamp_ms DESC
             """.trimIndent(),
             arrayOf(dateKey),
@@ -267,6 +318,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
                         carbs = c.getFloat(8),
                         sodiumMg = c.getInt(9),
                         barcode = if (c.isNull(10)) null else c.getString(10),
+                        mealSlot = MealSlot.fromNameOrDefault(if (c.isNull(11)) null else c.getString(11)),
                     )
                 )
             }
@@ -619,5 +671,142 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
             .sortedByDescending { it.key }
             .take(limitDays)
             .map { (dk, pair) -> DailyHistoryPoint(dk, pair.first, pair.second) }
+    }
+
+    // === Favorites (我常吃的食堂菜) ===
+
+    fun upsertFavoriteMeal(fav: FavoriteMeal) {
+        var existingCount = 0
+        readableDatabase.rawQuery(
+            "SELECT use_count FROM favorite_meals WHERE title = ?",
+            arrayOf(fav.title),
+        ).use { c ->
+            if (c.moveToFirst()) existingCount = c.getInt(0)
+        }
+        val cv = ContentValues().apply {
+            put("title", fav.title)
+            put("grams", fav.grams)
+            put("kcal", fav.kcal)
+            put("protein", fav.protein)
+            put("fat", fav.fat)
+            put("carbs", fav.carbs)
+            put("sodium_mg", fav.sodiumMg)
+            put("default_slot", fav.defaultSlot.name)
+            put("use_count", existingCount + 1)
+        }
+        writableDatabase.insertWithOnConflict("favorite_meals", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteFavoriteMeal(id: Long) {
+        writableDatabase.delete("favorite_meals", "id = ?", arrayOf(id.toString()))
+    }
+
+    fun deleteFavoriteByTitle(title: String) {
+        writableDatabase.delete("favorite_meals", "title = ?", arrayOf(title))
+    }
+
+    fun getFavoriteMeals(limit: Int = 30): List<FavoriteMeal> {
+        val list = mutableListOf<FavoriteMeal>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, title, grams, kcal, protein, fat, carbs, sodium_mg, default_slot, use_count
+            FROM favorite_meals ORDER BY use_count DESC, id DESC LIMIT $limit
+            """.trimIndent(),
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    FavoriteMeal(
+                        id = c.getLong(0),
+                        title = c.getString(1),
+                        grams = c.getInt(2),
+                        kcal = c.getInt(3),
+                        protein = c.getFloat(4),
+                        fat = c.getFloat(5),
+                        carbs = c.getFloat(6),
+                        sodiumMg = c.getInt(7),
+                        defaultSlot = MealSlot.fromNameOrDefault(c.getString(8)),
+                        useCount = c.getInt(9),
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun copyDietLogsToDate(fromDateKey: String, toDateKey: String): Int {
+        val src = getDietLogsForDate(fromDateKey)
+        if (src.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        src.reversed().forEachIndexed { idx, entry ->
+            insertDietLog(
+                entry.copy(
+                    id = 0,
+                    dateKey = toDateKey,
+                    timestampMs = now + idx,
+                )
+            )
+        }
+        return src.size
+    }
+
+    // === Body Metrics (腰围 / 颈围 / 体脂率) ===
+
+    fun insertBodyMetric(entry: BodyMetricEntry): Long {
+        val cv = ContentValues().apply {
+            put("date_key", entry.dateKey)
+            put("timestamp_ms", entry.timestampMs)
+            put("waist_cm", entry.waistCm)
+            put("neck_cm", entry.neckCm)
+            put("hip_cm", entry.hipCm)
+            put("body_fat_pct", entry.bodyFatPct)
+        }
+        return writableDatabase.insert("body_metrics", null, cv)
+    }
+
+    fun deleteBodyMetric(id: Long) {
+        writableDatabase.delete("body_metrics", "id = ?", arrayOf(id.toString()))
+    }
+
+    fun getRecentBodyMetrics(limit: Int = 20): List<BodyMetricEntry> {
+        val list = mutableListOf<BodyMetricEntry>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, date_key, timestamp_ms, waist_cm, neck_cm, hip_cm, body_fat_pct
+            FROM body_metrics ORDER BY timestamp_ms DESC LIMIT $limit
+            """.trimIndent(),
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    BodyMetricEntry(
+                        id = c.getLong(0),
+                        dateKey = c.getString(1),
+                        timestampMs = c.getLong(2),
+                        waistCm = c.getFloat(3),
+                        neckCm = c.getFloat(4),
+                        hipCm = c.getFloat(5),
+                        bodyFatPct = c.getFloat(6),
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    // === Consecutive Active Streak Days ===
+
+    fun getAllActiveDateKeys(): Set<String> {
+        val set = HashSet<String>()
+        readableDatabase.rawQuery("SELECT DISTINCT date_key FROM diet_logs", null).use { c ->
+            while (c.moveToNext()) set.add(c.getString(0))
+        }
+        readableDatabase.rawQuery("SELECT DISTINCT date_key FROM workouts", null).use { c ->
+            while (c.moveToNext()) set.add(c.getString(0))
+        }
+        readableDatabase.rawQuery("SELECT DISTINCT date_key FROM water_logs WHERE ml >= 250", null).use { c ->
+            while (c.moveToNext()) set.add(c.getString(0))
+        }
+        return set
     }
 }

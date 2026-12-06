@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -70,6 +71,18 @@ class FitRepository private constructor(context: Context) {
     private val _history14d = MutableStateFlow<List<DailyHistoryPoint>>(emptyList())
     val history14d: StateFlow<List<DailyHistoryPoint>> = _history14d.asStateFlow()
 
+    private val _favorites = MutableStateFlow<List<FavoriteMeal>>(emptyList())
+    val favorites: StateFlow<List<FavoriteMeal>> = _favorites.asStateFlow()
+
+    private val _bodyMetrics = MutableStateFlow<List<BodyMetricEntry>>(emptyList())
+    val bodyMetrics: StateFlow<List<BodyMetricEntry>> = _bodyMetrics.asStateFlow()
+
+    private val _streakDays = MutableStateFlow(0)
+    val streakDays: StateFlow<Int> = _streakDays.asStateFlow()
+
+    private val _yesterdayDietCount = MutableStateFlow(0)
+    val yesterdayDietCount: StateFlow<Int> = _yesterdayDietCount.asStateFlow()
+
     init {
         reloadAll()
     }
@@ -92,8 +105,12 @@ class FitRepository private constructor(context: Context) {
             _fasting.value = userDb.loadFastingState()
             val yest = yesterdayDateKey()
             _yesterdaySodiumMg.value = userDb.getSodiumForDate(yest)
+            _yesterdayDietCount.value = userDb.getDietLogsForDate(yest).size
             _restingHrs.value = userDb.getRecentRestingHrs(14)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _favorites.value = userDb.getFavoriteMeals(30)
+            _bodyMetrics.value = userDb.getRecentBodyMetrics(20)
+            _streakDays.value = computeStreakLocked()
             _categories.value = nutritionDb.getCategories()
             _dbStats.value = nutritionDb.getCounts()
         }
@@ -124,14 +141,19 @@ class FitRepository private constructor(context: Context) {
             val next = (cur + deltaMl).coerceIn(0, 6000)
             userDb.setWaterMl(today, next)
             refreshTodayLocked(today)
+            _streakDays.value = computeStreakLocked()
         }
     }
 
-    fun addQuickMeal(meal: QuickMealPreset) {
-        addCanteenMeal(meal, CanteenOilMode.NORMAL)
+    fun addQuickMeal(meal: QuickMealPreset, slot: MealSlot = MealSlot.currentByClock()) {
+        addCanteenMeal(meal, CanteenOilMode.NORMAL, slot)
     }
 
-    fun addCanteenMeal(meal: QuickMealPreset, mode: CanteenOilMode) {
+    fun addCanteenMeal(
+        meal: QuickMealPreset,
+        mode: CanteenOilMode,
+        slot: MealSlot = MealSlot.currentByClock(),
+    ) {
         val adj = FatLossCoach.applyCanteenModifier(meal, mode)
         val entry = DietLogEntry(
             id = 0,
@@ -145,15 +167,23 @@ class FitRepository private constructor(context: Context) {
             carbs = adj.carbs,
             sodiumMg = adj.sodiumMg,
             barcode = null,
+            mealSlot = slot,
         )
         ioExecutor.execute {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
         }
     }
 
     fun addCanteenCombo(combo: CanteenCombo) {
+        val slot = when (combo.slot) {
+            "早饭" -> MealSlot.BREAKFAST
+            "午饭" -> MealSlot.LUNCH
+            "晚饭" -> MealSlot.DINNER
+            else -> MealSlot.SNACK
+        }
         val entry = DietLogEntry(
             id = 0,
             dateKey = todayDateKey(),
@@ -166,11 +196,13 @@ class FitRepository private constructor(context: Context) {
             carbs = combo.carbs,
             sodiumMg = combo.sodiumMg,
             barcode = null,
+            mealSlot = slot,
         )
         ioExecutor.execute {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
         }
     }
 
@@ -188,7 +220,7 @@ class FitRepository private constructor(context: Context) {
         saveWorkoutSession(session)
     }
 
-    fun addManualKcal(label: String, kcal: Int) {
+    fun addManualKcal(label: String, kcal: Int, slot: MealSlot = MealSlot.currentByClock()) {
         val clean = kcal.coerceIn(1, 5000)
         val entry = DietLogEntry(
             id = 0,
@@ -202,11 +234,135 @@ class FitRepository private constructor(context: Context) {
             carbs = 0f,
             sodiumMg = 0,
             barcode = null,
+            mealSlot = slot,
         )
         ioExecutor.execute {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
+        }
+    }
+
+    fun toggleFavoritePreset(meal: QuickMealPreset, slot: MealSlot = MealSlot.currentByClock()) {
+        ioExecutor.execute {
+            val existing = userDb.getFavoriteMeals(50).firstOrNull { it.title == meal.title }
+            if (existing != null) {
+                userDb.deleteFavoriteMeal(existing.id)
+            } else {
+                userDb.upsertFavoriteMeal(
+                    FavoriteMeal(
+                        id = 0,
+                        title = meal.title,
+                        grams = meal.grams,
+                        kcal = meal.kcal,
+                        protein = meal.protein,
+                        fat = meal.fat,
+                        carbs = meal.carbs,
+                        sodiumMg = meal.sodiumMg,
+                        defaultSlot = slot,
+                        useCount = 1,
+                    )
+                )
+            }
+            _favorites.value = userDb.getFavoriteMeals(30)
+        }
+    }
+
+    fun saveDietLogAsFavorite(log: DietLogEntry) {
+        ioExecutor.execute {
+            userDb.upsertFavoriteMeal(
+                FavoriteMeal(
+                    id = 0,
+                    title = log.name,
+                    grams = log.grams,
+                    kcal = log.kcal,
+                    protein = log.protein,
+                    fat = log.fat,
+                    carbs = log.carbs,
+                    sodiumMg = log.sodiumMg,
+                    defaultSlot = log.mealSlot,
+                    useCount = 1,
+                )
+            )
+            _favorites.value = userDb.getFavoriteMeals(30)
+        }
+    }
+
+    fun logFavoriteMeal(fav: FavoriteMeal, slot: MealSlot = MealSlot.currentByClock()) {
+        val entry = DietLogEntry(
+            id = 0,
+            dateKey = todayDateKey(),
+            timestampMs = System.currentTimeMillis(),
+            name = fav.title,
+            grams = fav.grams,
+            kcal = fav.kcal,
+            protein = fav.protein,
+            fat = fav.fat,
+            carbs = fav.carbs,
+            sodiumMg = fav.sodiumMg,
+            barcode = null,
+            mealSlot = slot,
+        )
+        ioExecutor.execute {
+            userDb.insertDietLog(entry)
+            userDb.upsertFavoriteMeal(fav)
+            _favorites.value = userDb.getFavoriteMeals(30)
+            refreshTodayLocked(entry.dateKey)
+            _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
+        }
+    }
+
+    fun deleteFavorite(id: Long) {
+        ioExecutor.execute {
+            userDb.deleteFavoriteMeal(id)
+            _favorites.value = userDb.getFavoriteMeals(30)
+        }
+    }
+
+    fun copyYesterdayMealsToToday(onResult: (Int) -> Unit = {}) {
+        ioExecutor.execute {
+            val today = todayDateKey()
+            val yest = yesterdayDateKey()
+            val copied = userDb.copyDietLogsToDate(yest, today)
+            if (copied > 0) {
+                refreshTodayLocked(today)
+                _history14d.value = userDb.getDailyHistoryLastDays(14)
+                _streakDays.value = computeStreakLocked()
+            }
+            onResult(copied)
+        }
+    }
+
+    fun recordBodyMetric(waistCm: Float, neckCm: Float, hipCm: Float) {
+        val p = _profile.value
+        val bf = FatLossMath.estimateNavyBodyFatPct(
+            isMale = p.isMale,
+            heightCm = p.heightCm,
+            waistCm = waistCm,
+            neckCm = neckCm,
+            hipCm = hipCm,
+        )
+        val entry = BodyMetricEntry(
+            id = 0,
+            dateKey = todayDateKey(),
+            timestampMs = System.currentTimeMillis(),
+            waistCm = (waistCm * 10f).roundToInt() / 10f,
+            neckCm = (neckCm * 10f).roundToInt() / 10f,
+            hipCm = (hipCm * 10f).roundToInt() / 10f,
+            bodyFatPct = (bf * 10f).roundToInt() / 10f,
+        )
+        ioExecutor.execute {
+            userDb.insertBodyMetric(entry)
+            _bodyMetrics.value = userDb.getRecentBodyMetrics(20)
+        }
+    }
+
+    fun deleteBodyMetric(id: Long) {
+        ioExecutor.execute {
+            userDb.deleteBodyMetric(id)
+            _bodyMetrics.value = userDb.getRecentBodyMetrics(20)
         }
     }
 
@@ -301,11 +457,13 @@ class FitRepository private constructor(context: Context) {
             carbs = (food.carbs * factor * 10f).roundToInt() / 10f,
             sodiumMg = ((food.sodiumMg ?: 0f) * factor).roundToInt(),
             barcode = null,
+            mealSlot = MealSlot.currentByClock(),
         )
         ioExecutor.execute {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
         }
     }
 
@@ -323,11 +481,13 @@ class FitRepository private constructor(context: Context) {
             carbs = (product.carbs * factor * 10f).roundToInt() / 10f,
             sodiumMg = ((product.sodiumMg ?: 0f) * factor).roundToInt(),
             barcode = product.barcode,
+            mealSlot = MealSlot.SNACK,
         )
         ioExecutor.execute {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
         }
     }
 
@@ -336,6 +496,7 @@ class FitRepository private constructor(context: Context) {
             userDb.deleteDietLog(id)
             refreshTodayLocked(todayDateKey())
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
         }
     }
 
@@ -345,6 +506,7 @@ class FitRepository private constructor(context: Context) {
             _recentWorkouts.value = userDb.getRecentWorkouts(12)
             refreshTodayLocked(session.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _streakDays.value = computeStreakLocked()
             val chk = userDb.loadChecklist(session.dateKey).copy(workedOut = true)
             userDb.saveChecklist(chk)
             _checklist.value = chk
@@ -431,5 +593,24 @@ class FitRepository private constructor(context: Context) {
             dietLogs = diets,
             workouts = workouts,
         )
+    }
+
+    private fun computeStreakLocked(): Int {
+        val active = userDb.getAllActiveDateKeys()
+        if (active.isEmpty()) return 0
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        val todayKey = fmt.format(Date(cal.timeInMillis))
+        if (!active.contains(todayKey)) {
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            if (!active.contains(fmt.format(Date(cal.timeInMillis)))) return 0
+        }
+        var count = 0
+        while (active.contains(fmt.format(Date(cal.timeInMillis)))) {
+            count += 1
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            if (count > 365) break
+        }
+        return count
     }
 }

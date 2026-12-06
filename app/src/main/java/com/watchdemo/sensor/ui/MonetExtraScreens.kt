@@ -160,6 +160,7 @@ fun WeeklyReportScreen(
     val today by repository.todaySummary.collectAsState()
     val weights by repository.weights.collectAsState()
     val history by repository.history14d.collectAsState()
+    val streakDays by repository.streakDays.collectAsState()
 
     val energy = remember(profile, today, weights, history) {
         FatLossMath.calculateAdaptiveEnergy(profile, today, weights, history)
@@ -220,7 +221,7 @@ fun WeeklyReportScreen(
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 ) {
-                    Text("已记录 ${loggedDays.size} 天 · 达标 $underCount 天", style = MaterialTheme.typography.bodySmall)
+                    Text("记录${loggedDays.size}天 · 达标${underCount}天 · 连卡${streakDays}天", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     Spacer(Modifier.height(2.dp))
                     Text("日均吃 $avgIntake 大卡 · 运动消耗 $totalWorkout 大卡", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }

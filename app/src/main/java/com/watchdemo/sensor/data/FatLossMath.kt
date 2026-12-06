@@ -1,6 +1,10 @@
 package com.watchdemo.sensor.data
 
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -248,5 +252,79 @@ object FatLossMath {
             SodiumGrade.MODERATE -> "中等钠（121~${highThresholdMg - 1}mg/100g），食堂打菜少淋汤汁。"
             SodiumGrade.HIGH -> "高钠预警（≥${highThresholdMg}mg/100g）！每100g占全天上限约 ${((sodiumMg ?: 0f) / 20f).roundToInt()}%，易水肿涨秤。"
         }
+    }
+
+    /**
+     * U.S. Navy Body Fat % estimation (Hodgdon & Beckett) — modeled after WeightTrack & Calog.
+     * Requires only a simple tape measure (waist + neck, plus hip for females).
+     */
+    fun estimateNavyBodyFatPct(
+        isMale: Boolean,
+        heightCm: Int,
+        waistCm: Float,
+        neckCm: Float,
+        hipCm: Float = 92f,
+    ): Float {
+        val h = heightCm.coerceIn(130, 220).toDouble()
+        val w = waistCm.coerceIn(45f, 160f).toDouble()
+        val n = neckCm.coerceIn(22f, 60f).toDouble()
+        val hp = hipCm.coerceIn(60f, 165f).toDouble()
+        val bf = if (isMale) {
+            val diff = (w - n).coerceAtLeast(5.0)
+            495.0 / (1.0324 - 0.19077 * log10(diff) + 0.15456 * log10(h)) - 450.0
+        } else {
+            val diff = (w + hp - n).coerceAtLeast(10.0)
+            495.0 / (1.29579 - 0.35004 * log10(diff) + 0.22100 * log10(h)) - 450.0
+        }
+        return bf.toFloat().coerceIn(5.0f, 55.0f)
+    }
+
+    fun bodyFatGrade(isMale: Boolean, bfPct: Float): String {
+        return if (isMale) {
+            when {
+                bfPct < 14f -> "精干线条"
+                bfPct < 18f -> "健美紧致"
+                bfPct < 22f -> "健康标准"
+                bfPct < 26f -> "轻度偏高"
+                else -> "体脂偏高(建议减脂)"
+            }
+        } else {
+            when {
+                bfPct < 21f -> "精干线条"
+                bfPct < 25f -> "健美紧致"
+                bfPct < 30f -> "健康标准"
+                bfPct < 34f -> "轻度偏高"
+                else -> "体脂偏高(建议减脂)"
+            }
+        }
+    }
+
+    fun waistHeightStatus(waistCm: Float, heightCm: Int): Pair<Float, String> {
+        val ratio = waistCm / heightCm.coerceAtLeast(120).toFloat()
+        val label = when {
+            ratio < 0.43f -> "腰围偏细"
+            ratio < 0.50f -> "健康腰围 (正常)"
+            ratio < 0.55f -> "轻度小肚子 (控油)"
+            else -> "腹型偏高 (重点减腰)"
+        }
+        return ratio to label
+    }
+
+    /**
+     * Projected goal achievement date (modeled after WeightTrack milestone estimator).
+     */
+    fun projectedGoalDateText(profile: UserProfile, latestWeightKg: Float): String {
+        val remainKg = latestWeightKg - profile.targetWeightKg
+        if (remainKg <= 0.1f) return "已达成目标体重！"
+        val deficit = profile.dailyDeficitKcal.coerceIn(150, 800)
+        val days = ((remainKg * KCAL_PER_KG_TISSUE) / deficit).roundToInt().coerceIn(1, 730)
+        val weeks = (days / 7f).roundToInt().coerceAtLeast(1)
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, days) }
+        val ym = SimpleDateFormat("yyyy年MM月", Locale.US).format(Date(cal.timeInMillis))
+        return "预计 $ym 达标 (约${weeks}周)"
+    }
+
+    fun mealSlotBudget(dailyTargetKcal: Int, slot: MealSlot): Int {
+        return (dailyTargetKcal * slot.budgetRatio).roundToInt().coerceAtLeast(100)
     }
 }

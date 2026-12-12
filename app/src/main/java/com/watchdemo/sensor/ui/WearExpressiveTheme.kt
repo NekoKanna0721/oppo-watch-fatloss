@@ -80,6 +80,7 @@ private val WatchExpressiveTypography = Typography(
         fontSize = 27.sp,
         lineHeight = 30.sp,
         letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum",
     ),
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -87,24 +88,28 @@ private val WatchExpressiveTypography = Typography(
         fontSize = 21.sp,
         lineHeight = 25.sp,
         letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum",
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 15.5.sp,
         lineHeight = 19.sp,
+        fontFeatureSettings = "tnum",
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 13.5.sp,
         lineHeight = 17.5.sp,
+        fontFeatureSettings = "tnum",
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.5.sp,
         lineHeight = 16.sp,
+        fontFeatureSettings = "tnum",
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -129,18 +134,21 @@ private val WatchExpressiveTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 12.5.sp,
         lineHeight = 15.5.sp,
+        fontFeatureSettings = "tnum",
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.5.sp,
         lineHeight = 14.5.sp,
+        fontFeatureSettings = "tnum",
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 10.5.sp,
         lineHeight = 13.sp,
+        fontFeatureSettings = "tnum",
     ),
 )
 

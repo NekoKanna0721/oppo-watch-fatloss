@@ -84,6 +84,8 @@ object CanteenCatalog {
         // ==================== 3. 食堂荤菜 (28) ====================
         QuickMealPreset("卤鸡腿 (去皮1个)", "食堂荤菜", 120, 185, 26.0f, 8.0f, 2.0f, 540, TrafficLight.GREEN, canRinseOil = false),
         QuickMealPreset("卤鸡腿 (带皮1个)", "食堂荤菜", 150, 270, 27.0f, 16.0f, 3.0f, 690, TrafficLight.YELLOW, canRinseOil = true),
+        QuickMealPreset("卤鸭腿 (去皮1个)", "食堂荤菜", 130, 205, 25.0f, 10.5f, 2.5f, 620, TrafficLight.GREEN, canRinseOil = false),
+        QuickMealPreset("蒸排骨 / 粉蒸肉(3块)", "食堂荤菜", 160, 340, 17.0f, 23.0f, 16.0f, 780, TrafficLight.YELLOW, canRinseOil = false),
         QuickMealPreset("清蒸/红烧鱼块", "食堂荤菜", 160, 215, 26.0f, 10.0f, 5.0f, 580, TrafficLight.GREEN, canRinseOil = true),
         QuickMealPreset("白灼大虾 / 蒜蓉虾", "食堂荤菜", 150, 155, 25.0f, 4.0f, 3.0f, 420, TrafficLight.GREEN, canRinseOil = false),
         QuickMealPreset("口水鸡 / 白切鸡(去皮)", "食堂荤菜", 150, 210, 27.0f, 10.0f, 4.0f, 640, TrafficLight.GREEN, canRinseOil = true),
@@ -200,6 +202,9 @@ object CanteenCatalog {
         QuickMealPreset("KFC · 香辣鸡翅 (2块)", "快餐连锁", 95, 285, 16.0f, 19.0f, 12.0f, 690, TrafficLight.RED, canRinseOil = false),
         QuickMealPreset("KFC · 薯条 (中份)", "快餐连锁", 110, 325, 4.5f, 16.0f, 41.0f, 340, TrafficLight.RED, canRinseOil = false),
         QuickMealPreset("KFC · 葡式蛋挞 (1个)", "快餐连锁", 60, 215, 3.5f, 13.0f, 21.0f, 120, TrafficLight.RED, canRinseOil = false),
+        QuickMealPreset("KFC · 热辣香骨鸡 (3块)", "快餐连锁", 110, 310, 19.0f, 20.0f, 14.0f, 760, TrafficLight.RED, canRinseOil = false),
+        QuickMealPreset("KFC · 劲爆鸡米花 (小份)", "快餐连锁", 85, 290, 14.0f, 18.0f, 18.0f, 620, TrafficLight.RED, canRinseOil = false),
+        QuickMealPreset("KFC · 黄金脆皮鸡 (1块)", "快餐连锁", 135, 345, 25.0f, 22.0f, 12.0f, 890, TrafficLight.RED, canRinseOil = false),
         // 麦当劳 (12)
         QuickMealPreset("麦当劳 · 板烧鸡腿堡(去酱)", "快餐连锁", 175, 355, 25.0f, 11.0f, 39.0f, 760, TrafficLight.GREEN, canRinseOil = false),
         QuickMealPreset("麦当劳 · 玉米杯 (1杯)", "快餐连锁", 95, 95, 3.0f, 1.2f, 19.0f, 20, TrafficLight.GREEN, canRinseOil = false),
@@ -213,6 +218,8 @@ object CanteenCatalog {
         QuickMealPreset("麦当劳 · 麦辣鸡翅 (2块)", "快餐连锁", 90, 275, 15.0f, 18.0f, 13.0f, 650, TrafficLight.RED, canRinseOil = false),
         QuickMealPreset("麦当劳 · 薯条 (中份)", "快餐连锁", 110, 330, 4.2f, 16.5f, 41.0f, 310, TrafficLight.RED, canRinseOil = false),
         QuickMealPreset("麦当劳 · 麦旋风 (奥利奥)", "快餐连锁", 170, 345, 6.5f, 11.0f, 55.0f, 195, TrafficLight.RED, canRinseOil = false),
+        QuickMealPreset("麦当劳 · 麦香鱼汉堡(1个)", "快餐连锁", 145, 385, 16.0f, 18.0f, 39.0f, 650, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("麦当劳 · 菠萝派 / 香芋派", "快餐连锁", 82, 245, 3.0f, 12.0f, 31.0f, 190, TrafficLight.RED, canRinseOil = false),
         // 其他快餐 (7)
         QuickMealPreset("其他 · 赛百味6寸烤鸡胸(少酱)", "快餐连锁", 230, 335, 26.0f, 6.0f, 44.0f, 690, TrafficLight.GREEN, canRinseOil = false),
         QuickMealPreset("其他 · 塔斯汀香辣鸡腿中国堡", "快餐连锁", 220, 585, 25.0f, 29.0f, 56.0f, 1220, TrafficLight.RED, canRinseOil = false),
@@ -243,6 +250,8 @@ object CanteenCatalog {
         QuickMealPreset("瑞幸 · 冰拿铁 (不另加糖)", "奶茶咖啡", 450, 145, 7.5f, 7.5f, 12.0f, 105, TrafficLight.GREEN, canRinseOil = false),
         QuickMealPreset("瑞幸 · 生椰拿铁(不另加糖)", "奶茶咖啡", 450, 225, 3.5f, 12.0f, 26.0f, 115, TrafficLight.YELLOW, canRinseOil = false),
         QuickMealPreset("瑞幸 · 生椰拿铁(标准糖)", "奶茶咖啡", 450, 310, 3.5f, 12.5f, 46.0f, 120, TrafficLight.RED, canRinseOil = false),
+        QuickMealPreset("瑞幸 · 丝绒拿铁(不另加糖)", "奶茶咖啡", 450, 185, 7.0f, 8.5f, 20.0f, 110, TrafficLight.YELLOW, canRinseOil = false),
+        QuickMealPreset("瑞幸 · 椰云拿铁(不另加糖)", "奶茶咖啡", 450, 210, 4.0f, 11.0f, 23.0f, 115, TrafficLight.YELLOW, canRinseOil = false),
         // 其他饮品 (9)
         QuickMealPreset("其他 · 东方树叶/三得利无糖茶", "奶茶咖啡", 500, 0, 0f, 0f, 0f, 15, TrafficLight.GREEN, canRinseOil = false),
         QuickMealPreset("其他 · 零度可乐/无糖气泡水", "奶茶咖啡", 500, 0, 0f, 0f, 0f, 35, TrafficLight.GREEN, canRinseOil = false),

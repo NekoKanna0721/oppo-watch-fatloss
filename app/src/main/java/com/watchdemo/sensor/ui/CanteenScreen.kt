@@ -99,8 +99,9 @@ fun CanteenScreen(
     var lastAddedBanner by remember { mutableStateOf<String?>(null) }
     val oilMode = CanteenOilMode.entries[oilModeIdx]
 
-    // Swipe-back from Level 2 returns to Level 1 Scene Picker instead of exiting
-    BackHandler(enabled = activeSceneId != null) {
+    // Swipe-back from Level 2 returns to Level 1 ONLY if entered via Level 1;
+    // when opened directly into a scene from FoodLogDeck, back goes straight back to FoodLogDeck!
+    BackHandler(enabled = activeSceneId != null && initialSceneId == null) {
         activeSceneId = null
         brandFilter = "全部"
         oilModeIdx = 0
@@ -351,11 +352,15 @@ fun CanteenScreen(
                         title = currentScene.title,
                         transformation = SurfaceTransformation(spec),
                         onBack = {
-                            activeSceneId = null
-                            brandFilter = "全部"
-                            oilModeIdx = 0
-                            lastAddedBanner = null
-                            lastAddedMeal = null
+                            if (initialSceneId != null) {
+                                onBack()
+                            } else {
+                                activeSceneId = null
+                                brandFilter = "全部"
+                                oilModeIdx = 0
+                                lastAddedBanner = null
+                                lastAddedMeal = null
+                            }
                         },
                         trailingIcon = R.drawable.ic_m3_add,
                         onTrailingClick = onOpenQuickKcal,

@@ -320,8 +320,8 @@ object FatLossMath {
         val days = ((remainKg * KCAL_PER_KG_TISSUE) / deficit).roundToInt().coerceIn(1, 730)
         val weeks = (days / 7f).roundToInt().coerceAtLeast(1)
         val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, days) }
-        val ym = SimpleDateFormat("yyyy年MM月", Locale.US).format(Date(cal.timeInMillis))
-        return "预计 $ym 达标 (约${weeks}周)"
+        val ym = SimpleDateFormat("yyyy/MM", Locale.US).format(Date(cal.timeInMillis))
+        return "预计${ym}达标·${weeks}周"
     }
 
     fun mealSlotBudget(dailyTargetKcal: Int, slot: MealSlot): Int {

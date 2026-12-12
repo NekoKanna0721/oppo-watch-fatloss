@@ -9,8 +9,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import java.io.File
-import java.io.FileOutputStream
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -21,10 +19,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
@@ -37,17 +45,22 @@ import com.watchdemo.sensor.ui.BarcodeScreen
 import com.watchdemo.sensor.ui.BodyFatScreen
 import com.watchdemo.sensor.ui.BurnCalcScreen
 import com.watchdemo.sensor.ui.CanteenScreen
+import com.watchdemo.sensor.ui.DeckPagerBar
 import com.watchdemo.sensor.ui.FavoritesScreen
+import com.watchdemo.sensor.ui.FoodLogDeck
 import com.watchdemo.sensor.ui.FoodScreen
+import com.watchdemo.sensor.ui.HeartRateBurnDeck
 import com.watchdemo.sensor.ui.HeartRateBurnLabScreen
-import com.watchdemo.sensor.ui.HomeScreen
 import com.watchdemo.sensor.ui.MealPlannerScreen
 import com.watchdemo.sensor.ui.MicroWorkoutScreen
 import com.watchdemo.sensor.ui.MonetThemeScreen
 import com.watchdemo.sensor.ui.MonetThemeStore
 import com.watchdemo.sensor.ui.PlanScreen
 import com.watchdemo.sensor.ui.ProfileScreen
+import com.watchdemo.sensor.ui.ProgressDeck
 import com.watchdemo.sensor.ui.QuickKcalScreen
+import com.watchdemo.sensor.ui.SettingsMonetDeck
+import com.watchdemo.sensor.ui.TodayDeck
 import com.watchdemo.sensor.ui.TodayDiaryScreen
 import com.watchdemo.sensor.ui.TrayBuilderScreen
 import com.watchdemo.sensor.ui.TutorialScreen
@@ -56,12 +69,16 @@ import com.watchdemo.sensor.ui.WatchWearM3Theme
 import com.watchdemo.sensor.ui.WeeklyReportScreen
 import com.watchdemo.sensor.ui.WeightScreen
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var repository: FitRepository
     private lateinit var homeSensorHelper: HomeSensorHelper
     private val currentRouteFlow = MutableStateFlow(WatchRoute.HOME)
+    private val activeDeckFlow = MutableStateFlow(0)
     private val canteenSlotFlow = MutableStateFlow(MealSlot.currentByClock())
     private val canteenSceneFlow = MutableStateFlow<String?>(null)
 
@@ -85,12 +102,19 @@ class MainActivity : ComponentActivity() {
                 ) {
                     WearAppRouter(
                         routeFlow = currentRouteFlow,
+                        deckFlow = activeDeckFlow,
                         canteenSlotFlow = canteenSlotFlow,
                         canteenSceneFlow = canteenSceneFlow,
                         repository = repository,
                         sensorHelper = homeSensorHelper,
                         hasPermissions = ::hasSensorPermissions,
                         onRequestPermissions = ::requestSensorPermissions,
+                        onSelectSlot = { slot -> canteenSlotFlow.value = slot },
+                        onOpenScene = { sceneId, slot ->
+                            canteenSlotFlow.value = slot
+                            canteenSceneFlow.value = sceneId
+                            currentRouteFlow.value = WatchRoute.CANTEEN
+                        },
                         onOpenCanteenForSlot = { slot ->
                             canteenSlotFlow.value = slot
                             canteenSceneFlow.value = null
@@ -121,6 +145,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         homeSensorHelper.stopForegroundSteps()
+        homeSensorHelper.cancelQuickHrCheck()
         super.onPause()
     }
 
@@ -150,6 +175,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNavigationIntent(intent: Intent?) {
+        val page = intent?.getIntExtra("open_page", -1) ?: -1
+        if (page in 0..4) {
+            activeDeckFlow.value = page
+            currentRouteFlow.value = WatchRoute.HOME
+        }
         val target = intent?.getStringExtra("open_screen")?.uppercase()
         val sceneArg = intent?.getStringExtra("open_scene")
         canteenSceneFlow.value = sceneArg
@@ -192,26 +222,49 @@ class MainActivity : ComponentActivity() {
             } finally {
                 bmp.recycle()
             }
-        }, 650L)
+        }, 700L)
     }
 }
+
+private val DECK_LABELS = listOf("今日", "记餐", "心率", "进度", "设置")
 
 @Composable
 private fun WearAppRouter(
     routeFlow: MutableStateFlow<WatchRoute>,
+    deckFlow: MutableStateFlow<Int>,
     canteenSlotFlow: MutableStateFlow<MealSlot>,
     canteenSceneFlow: MutableStateFlow<String?>,
     repository: FitRepository,
     sensorHelper: HomeSensorHelper,
     hasPermissions: () -> Boolean,
     onRequestPermissions: () -> Unit,
+    onSelectSlot: (MealSlot) -> Unit,
+    onOpenScene: (String, MealSlot) -> Unit,
     onOpenCanteenForSlot: (MealSlot) -> Unit,
     onOpenTrayBuilder: (MealSlot) -> Unit,
     onNavigate: (WatchRoute) -> Unit,
 ) {
     val route by routeFlow.collectAsState()
+    val requestedDeck by deckFlow.collectAsState()
     val canteenSlot by canteenSlotFlow.collectAsState()
     val canteenScene by canteenSceneFlow.collectAsState()
+
+    val pagerState = rememberPagerState(initialPage = requestedDeck.coerceIn(0, 4)) { DECK_LABELS.size }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(requestedDeck) {
+        val target = requestedDeck.coerceIn(0, 4)
+        if (pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+    }
+
+    // Battery safety: immediately shut off PPG sensor whenever user leaves Heart-Rate deck
+    LaunchedEffect(pagerState.currentPage, route) {
+        if (route != WatchRoute.HR_LAB && !(route == WatchRoute.HOME && pagerState.currentPage == 2)) {
+            sensorHelper.cancelQuickHrCheck()
+        }
+    }
 
     BackHandler(enabled = route != WatchRoute.HOME) {
         onNavigate(WatchRoute.HOME)
@@ -232,11 +285,61 @@ private fun WearAppRouter(
         label = "WearM3Route",
     ) { target ->
         when (target) {
-            WatchRoute.HOME -> HomeScreen(
-                repository = repository,
-                onOpenCanteenForSlot = onOpenCanteenForSlot,
-                onNavigate = onNavigate,
-            )
+            WatchRoute.HOME -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        when (page) {
+                            0 -> TodayDeck(
+                                repository = repository,
+                                onJumpToDeck = { dest ->
+                                    scope.launch { pagerState.animateScrollToPage(dest.coerceIn(0, 4)) }
+                                },
+                                onOpenCanteenForSlot = { slot ->
+                                    onSelectSlot(slot)
+                                    scope.launch { pagerState.animateScrollToPage(1) }
+                                },
+                                onNavigate = onNavigate,
+                            )
+                            1 -> FoodLogDeck(
+                                repository = repository,
+                                activeSlot = canteenSlot,
+                                onSelectSlot = onSelectSlot,
+                                onOpenScene = onOpenScene,
+                                onOpenTrayBuilder = onOpenTrayBuilder,
+                                onNavigate = onNavigate,
+                            )
+                            2 -> HeartRateBurnDeck(
+                                repository = repository,
+                                sensorHelper = sensorHelper,
+                                hasPermissions = hasPermissions,
+                                onRequestPermissions = onRequestPermissions,
+                                onNavigate = onNavigate,
+                            )
+                            3 -> ProgressDeck(
+                                repository = repository,
+                                onNavigate = onNavigate,
+                            )
+                            else -> SettingsMonetDeck(
+                                repository = repository,
+                                onNavigate = onNavigate,
+                            )
+                        }
+                    }
+
+                    // Slim 5-Deck Indicator Pill cleanly tucked right beneath TimeText
+                    DeckPagerBar(
+                        currentPage = pagerState.currentPage,
+                        deckLabels = DECK_LABELS,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 20.dp),
+                    )
+                }
+            }
             WatchRoute.CANTEEN -> CanteenScreen(
                 repository = repository,
                 initialSlot = canteenSlot,
@@ -256,7 +359,10 @@ private fun WearAppRouter(
             )
             WatchRoute.TODAY_DIARY -> TodayDiaryScreen(
                 repository = repository,
-                onOpenCanteen = { onOpenCanteenForSlot(MealSlot.currentByClock()) },
+                onOpenCanteen = {
+                    onNavigate(WatchRoute.HOME)
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                },
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
             WatchRoute.FAVORITES -> FavoritesScreen(
@@ -298,7 +404,10 @@ private fun WearAppRouter(
             )
             WatchRoute.TUTORIAL -> TutorialScreen(
                 onOpenProfile = { onNavigate(WatchRoute.PROFILE) },
-                onOpenCanteen = { onOpenCanteenForSlot(MealSlot.currentByClock()) },
+                onOpenCanteen = {
+                    onNavigate(WatchRoute.HOME)
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                },
                 onOpenBurnCalc = { onNavigate(WatchRoute.BURN_CALC) },
                 onOpenWeekly = { onNavigate(WatchRoute.WEEKLY_REPORT) },
                 onBack = { onNavigate(WatchRoute.HOME) },
@@ -308,7 +417,10 @@ private fun WearAppRouter(
                 sensorHelper = sensorHelper,
                 hasPermissions = hasPermissions,
                 onRequestPermissions = onRequestPermissions,
-                onOpenHrLab = { onNavigate(WatchRoute.HR_LAB) },
+                onOpenHrLab = {
+                    onNavigate(WatchRoute.HOME)
+                    scope.launch { pagerState.animateScrollToPage(2) }
+                },
                 onBack = { onNavigate(WatchRoute.HOME) },
             )
             WatchRoute.WEIGHT -> WeightScreen(

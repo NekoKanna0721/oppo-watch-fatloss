@@ -33,7 +33,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -396,6 +398,166 @@ fun BurnBreakdownBar(
         if (wWork > 0f && x < size.width) {
             val seg = (wWork * scale).coerceAtMost(size.width - x)
             drawRoundRect(color = cWork, topLeft = Offset(x, 0f), size = Size(seg, h), cornerRadius = r)
+        }
+    }
+}
+
+val HR_ZONE_PALETTE = listOf(
+    Color(0xFF7FA6E8), // Z1 静息
+    Color(0xFF7CC4BC), // Z2 热身散步
+    Color(0xFF6FE3B0), // Z3 燃脂区
+    Color(0xFFEBC074), // Z4 有氧强化
+    Color(0xFFFF8C82), // Z5 高强度
+)
+
+/**
+ * Live or historical heart-rate sparkline curve with faint 5-zone horizontal bands.
+ */
+@Composable
+fun LiveHeartRateSparkline(
+    bpmPoints: List<Int>,
+    maxHr: Int,
+    modifier: Modifier = Modifier,
+) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val fillTop = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+    val trackBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp),
+    ) {
+        val w = size.width
+        val h = size.height
+        drawRoundRect(color = trackBg, size = size, cornerRadius = CornerRadius(10f, 10f))
+
+        if (bpmPoints.size < 2) return@Canvas
+
+        val lo = (bpmPoints.minOrNull() ?: 55).coerceAtMost(60) - 6
+        val hi = maxOf((bpmPoints.maxOrNull() ?: 130) + 8, lo + 30)
+        val span = (hi - lo).toFloat().coerceAtLeast(1f)
+
+        // Subtle fat-burn zone highlight band (60%..75% maxHr)
+        val z3Low = (maxHr * 0.60f)
+        val z3High = (maxHr * 0.75f)
+        if (z3High > lo && z3Low < hi) {
+            val yTop = h * (1f - ((z3High.coerceAtMost(hi.toFloat()) - lo) / span))
+            val yBot = h * (1f - ((z3Low.coerceAtLeast(lo.toFloat()) - lo) / span))
+            drawRect(
+                color = HR_ZONE_PALETTE[2].copy(alpha = 0.14f),
+                topLeft = Offset(0f, yTop),
+                size = Size(w, (yBot - yTop).coerceAtLeast(2f)),
+            )
+        }
+
+        val padX = 6f
+        val padY = 6f
+        val plotW = (w - padX * 2).coerceAtLeast(1f)
+        val plotH = (h - padY * 2).coerceAtLeast(1f)
+
+        val linePath = Path()
+        val areaPath = Path()
+        var lastX = padX
+        var lastY = h - padY
+        bpmPoints.forEachIndexed { idx, bpm ->
+            val x = padX + plotW * (idx.toFloat() / (bpmPoints.size - 1).coerceAtLeast(1))
+            val norm = ((bpm - lo) / span).coerceIn(0f, 1f)
+            val y = padY + plotH * (1f - norm)
+            if (idx == 0) {
+                linePath.moveTo(x, y)
+                areaPath.moveTo(x, h - padY)
+                areaPath.lineTo(x, y)
+            } else {
+                linePath.lineTo(x, y)
+                areaPath.lineTo(x, y)
+            }
+            lastX = x
+            lastY = y
+        }
+        areaPath.lineTo(lastX, h - padY)
+        areaPath.close()
+
+        drawPath(
+            path = areaPath,
+            brush = Brush.verticalGradient(colors = listOf(fillTop, Color.Transparent)),
+        )
+        drawPath(
+            path = linePath,
+            color = lineColor,
+            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = Offset(lastX, lastY))
+        drawCircle(color = lineColor, radius = 2.dp.toPx(), center = Offset(lastX, lastY))
+    }
+}
+
+/**
+ * 5-zone stacked time distribution bar matching HeartRateZoneGauge colors (Z1..Z5).
+ */
+@Composable
+fun HrZoneTimeBar(
+    zoneSeconds: List<Int>,
+    modifier: Modifier = Modifier,
+) {
+    val total = zoneSeconds.sum().coerceAtLeast(1).toFloat()
+    val track = MaterialTheme.colorScheme.surfaceContainerHigh
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(8.dp),
+    ) {
+        val h = size.height
+        val r = CornerRadius(h / 2f, h / 2f)
+        drawRoundRect(color = track, size = size, cornerRadius = r)
+        var x = 0f
+        zoneSeconds.forEachIndexed { idx, sec ->
+            if (sec > 0 && x < size.width) {
+                val col = HR_ZONE_PALETTE.getOrElse(idx) { HR_ZONE_PALETTE.last() }
+                val seg = (size.width * (sec / total)).coerceAtLeast(5f).coerceAtMost(size.width - x)
+                drawRoundRect(color = col, topLeft = Offset(x, 0f), size = Size(seg, h), cornerRadius = r)
+                x += seg + 2f
+            }
+        }
+    }
+}
+
+/**
+ * 3-macro calorie-share stacked bar (Protein / Carbs / Fat), matching FoodYou & OpenNutriTracker.
+ */
+@Composable
+fun MacroProportionBar(
+    proteinG: Float,
+    carbsG: Float,
+    fatG: Float,
+    modifier: Modifier = Modifier,
+) {
+    val pKcal = (proteinG * 4f).coerceAtLeast(0f)
+    val cKcal = (carbsG * 4f).coerceAtLeast(0f)
+    val fKcal = (fatG * 9f).coerceAtLeast(0f)
+    val total = (pKcal + cKcal + fKcal).coerceAtLeast(1f)
+    val cPro = MaterialTheme.colorScheme.primary
+    val cCarb = MaterialTheme.colorScheme.secondary
+    val cFat = MaterialTheme.colorScheme.tertiary
+    val track = MaterialTheme.colorScheme.surfaceContainerHigh
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(7.dp),
+    ) {
+        val h = size.height
+        val r = CornerRadius(h / 2f, h / 2f)
+        drawRoundRect(color = track, size = size, cornerRadius = r)
+        if (pKcal + cKcal + fKcal <= 0.1f) return@Canvas
+
+        var x = 0f
+        listOf(pKcal to cPro, cKcal to cCarb, fKcal to cFat).forEach { (v, col) ->
+            if (v > 0f && x < size.width) {
+                val seg = (size.width * (v / total)).coerceAtLeast(5f).coerceAtMost(size.width - x)
+                drawRoundRect(color = col, topLeft = Offset(x, 0f), size = Size(seg, h), cornerRadius = r)
+                x += seg + 2f
+            }
         }
     }
 }

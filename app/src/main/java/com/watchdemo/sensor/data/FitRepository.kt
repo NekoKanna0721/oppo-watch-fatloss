@@ -390,6 +390,41 @@ class FitRepository private constructor(context: Context) {
         }
     }
 
+    fun loadDietLogsForDate(dateKey: String, onResult: (List<DietLogEntry>) -> Unit) {
+        ioExecutor.execute {
+            onResult(userDb.getDietLogsForDate(dateKey))
+        }
+    }
+
+    fun deleteDietLogOnDate(id: Long, dateKey: String, onDone: (List<DietLogEntry>) -> Unit = {}) {
+        ioExecutor.execute {
+            userDb.deleteDietLog(id)
+            val today = todayDateKey()
+            if (dateKey == today) {
+                refreshTodayLocked(today)
+            }
+            _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
+            _streakDays.value = computeStreakLocked()
+            onDone(userDb.getDietLogsForDate(dateKey))
+        }
+    }
+
+    fun relogMealToToday(src: DietLogEntry) {
+        val entry = src.copy(
+            id = 0,
+            dateKey = todayDateKey(),
+            timestampMs = System.currentTimeMillis(),
+        )
+        ioExecutor.execute {
+            userDb.insertDietLog(entry)
+            refreshTodayLocked(entry.dateKey)
+            _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
+            _streakDays.value = computeStreakLocked()
+        }
+    }
+
     fun recordBodyMetric(waistCm: Float, neckCm: Float, hipCm: Float) {
         val p = _profile.value
         val bf = FatLossMath.estimateNavyBodyFatPct(

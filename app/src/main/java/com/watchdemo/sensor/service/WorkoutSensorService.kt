@@ -58,6 +58,9 @@ data class WorkoutLiveState(
     val elapsedSec: Long = 0L,
     val sessionSteps: Long = 0L,
     val activeKcal: Float = 0f,
+    val currentKcalPerMin: Float = 0f,
+    val hrHistory: List<Int> = emptyList(),
+    val zoneSeconds: List<Int> = listOf(0, 0, 0, 0, 0),
     val calorieSource: String = "等待数据",
     val currentDrawMa: Float? = null,
     val warningMessage: String? = null,
@@ -153,6 +156,9 @@ class WorkoutSensorService : Service() {
     private var hrSum = 0.0
     private var hrValidSamples = 0
     private var maxHr = 0
+    private var latestKcalPerMin = 0f
+    private val hrHistoryBuf = ArrayList<Int>(64)
+    private val zoneSecCounts = IntArray(5)
 
     private var stepBaseline: Long? = null
     private var latestBootSteps: Long = -1L
@@ -310,6 +316,9 @@ class WorkoutSensorService : Service() {
         hrSum = 0.0
         hrValidSamples = 0
         maxHr = 0
+        latestKcalPerMin = 0f
+        hrHistoryBuf.clear()
+        zoneSecCounts.fill(0)
         stepBaseline = null
         sessionSteps = 0L
         lastKcalStepCount = 0L
@@ -393,11 +402,28 @@ class WorkoutSensorService : Service() {
         if (hrValid && hr != null) {
             hrSum += hr
             hrValidSamples += 1
-            accumulatedKcal += FatLossMath.keytelKcalPerSec(hr, profile)
+            val kcalPerSec = FatLossMath.keytelKcalPerSec(hr, profile)
+            accumulatedKcal += kcalPerSec
+            latestKcalPerMin = kcalPerSec * 60f
             sourceLabel = "心率Keytel算法"
+
+            if (hrHistoryBuf.size < 20 || tickCounter % 2 == 0) {
+                hrHistoryBuf.add(hr.roundToInt())
+                if (hrHistoryBuf.size > 48) {
+                    hrHistoryBuf.removeAt(0)
+                }
+            }
 
             val plan = FatLossMath.calculatePlan(profile)
             val pct = hr / plan.maxHr.toFloat()
+            val zIdx = when {
+                pct < 0.50f -> 0
+                pct < 0.60f -> 1
+                pct <= 0.75f -> 2
+                pct <= 0.85f -> 3
+                else -> 4
+            }
+            zoneSecCounts[zIdx] += 1
             when {
                 pct > 0.85f -> {
                     highHrStreakSec += 1
@@ -510,6 +536,9 @@ class WorkoutSensorService : Service() {
                 elapsedSec = elapsedSec,
                 sessionSteps = sessionSteps,
                 activeKcal = accumulatedKcal,
+                currentKcalPerMin = latestKcalPerMin,
+                hrHistory = hrHistoryBuf.toList(),
+                zoneSeconds = zoneSecCounts.toList(),
                 calorieSource = source,
                 currentDrawMa = curMa,
             )
@@ -550,6 +579,7 @@ class WorkoutSensorService : Service() {
         }
 
         if (save && elapsedSec >= 5L) {
+            val zSummary = buildZoneSummary()
             repository.saveWorkoutSession(
                 WorkoutSession(
                     id = 0,
@@ -560,9 +590,11 @@ class WorkoutSensorService : Service() {
                     maxHr = maxHr,
                     steps = sessionSteps,
                     activeKcal = kcalInt,
+                    fatBurnSec = zoneSecCounts[2].toLong(),
+                    zoneSummary = zSummary,
                 )
             )
-            Log.i(TAG, "WORKOUT_SAVED sec=$elapsedSec avgHr=$avgHr maxHr=$maxHr steps=$sessionSteps kcal=$kcalInt")
+            Log.i(TAG, "WORKOUT_SAVED sec=$elapsedSec avgHr=$avgHr maxHr=$maxHr steps=$sessionSteps kcal=$kcalInt zones=$zSummary")
         } else {
             Log.i(TAG, "WORKOUT_STOPPED save=$save sec=$elapsedSec")
         }
@@ -570,6 +602,17 @@ class WorkoutSensorService : Service() {
         WorkoutStateHolder.reset(autoPause = autoPauseHr)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun buildZoneSummary(): String {
+        val parts = mutableListOf<String>()
+        zoneSecCounts.forEachIndexed { idx, sec ->
+            if (sec >= 10) {
+                val label = if (sec >= 60) "${sec / 60}m" else "${sec}s"
+                parts.add("Z${idx + 1}:$label")
+            }
+        }
+        return parts.joinToString(" ")
     }
 
     private fun unregisterAllOnWorker() {

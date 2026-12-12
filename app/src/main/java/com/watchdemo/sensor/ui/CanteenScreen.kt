@@ -95,9 +95,10 @@ fun CanteenScreen(
 
     var brandFilter by remember { mutableStateOf("全部") }
     var oilModeIdx by remember { mutableIntStateOf(0) }
+    var onlyWithinBudget by remember { mutableStateOf(false) }
     var lastAddedMeal by remember { mutableStateOf<QuickMealPreset?>(null) }
     var lastAddedBanner by remember { mutableStateOf<String?>(null) }
-    val oilMode = CanteenOilMode.entries[oilModeIdx]
+    val oilMode = CanteenOilMode.entries[oilModeIdx.coerceIn(0, CanteenOilMode.entries.lastIndex)]
 
     // Swipe-back from Level 2 returns to Level 1 ONLY if entered via Level 1;
     // when opened directly into a scene from FoodLogDeck, back goes straight back to FoodLogDeck!
@@ -333,8 +334,17 @@ fun CanteenScreen(
     } else {
         // ==================== LEVEL 2: FOCUSED DISH LIST ====================
         val listState = rememberTransformingLazyColumnState()
-        val dishes = remember(currentScene.id, brandFilter) {
+        val remainKcal = energy.todayRemainingKcal
+        val rawDishes = remember(currentScene.id, brandFilter) {
             CanteenCatalog.itemsForScene(currentScene.id, brandFilter)
+        }
+        val dishes = remember(rawDishes, oilMode, onlyWithinBudget, remainKcal) {
+            if (!onlyWithinBudget) {
+                rawDishes
+            } else {
+                val cap = remainKcal.coerceAtLeast(100)
+                rawDishes.filter { FatLossCoach.applyCanteenModifier(it, oilMode).kcal <= cap }
+            }
         }
         val showOilRinse = currentScene.id in setOf("食堂荤菜", "食堂素菜", "盖饭面粉", "主食粗粮")
 
@@ -447,25 +457,96 @@ fun CanteenScreen(
                     }
                 }
 
-                // Portion / Oil-Rinse Toggle
+                // Portion / Oil-Rinse Toggle (supports 0.5x / 1x / 1.5x + Oil-Rinse!)
                 item(key = "l2_mode") {
                     if (showOilRinse) {
-                        WatchExpressiveToggleGroup(
-                            options = listOf("正常", "去油", "半份"),
-                            selectedIndex = oilModeIdx,
-                            onSelect = { oilModeIdx = it },
-                            modifier = Modifier.transformedHeight(this, spec),
+                        val modeLabels = listOf("正常", "去油", "半份", "1.5份")
+                        ButtonGroup(
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                            spacing = 3.dp,
+                            contentPadding = PaddingValues(0.dp),
                             transformation = SurfaceTransformation(spec),
-                        )
+                        ) {
+                            modeLabels.forEachIndexed { idx, lbl ->
+                                val src = remember { MutableInteractionSource() }
+                                val sel = idx == oilModeIdx
+                                CenteredPillButton(
+                                    text = lbl,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        oilModeIdx = idx
+                                    },
+                                    modifier = Modifier.weight(1f).animateWidth(src),
+                                    height = 30.dp,
+                                    interactionSource = src,
+                                    colors = if (sel) {
+                                        ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondary,
+                                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        )
+                                    } else {
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    textStyle = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
                     } else {
-                        val halfSel = if (oilModeIdx == 2) 1 else 0
+                        val nonOilIndices = listOf(2, 0, 3) // 半份, 整份, 1.5份
+                        val selIdx = nonOilIndices.indexOf(oilModeIdx).coerceAtLeast(1)
                         WatchExpressiveToggleGroup(
-                            options = listOf("整份", "吃一半"),
-                            selectedIndex = halfSel,
-                            onSelect = { oilModeIdx = if (it == 1) 2 else 0 },
+                            options = listOf("半份", "整份", "1.5份"),
+                            selectedIndex = selIdx,
+                            onSelect = { oilModeIdx = nonOilIndices[it] },
                             modifier = Modifier.transformedHeight(this, spec),
                             transformation = SurfaceTransformation(spec),
                         )
+                    }
+                }
+
+                // Smart Remaining-Budget Filter Pill (like FoodYou / Waistline)
+                item(key = "l2_budget_filter") {
+                    val cap = remainKcal.coerceAtLeast(0)
+                    CenteredPillButton(
+                        text = if (onlyWithinBudget) "✓ 仅看预算内 (≤${cap}卡) · ${dishes.size}款" else "筛选：今日预算内 (剩${cap}卡)",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onlyWithinBudget = !onlyWithinBudget
+                        },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        height = 29.dp,
+                        colors = if (onlyWithinBudget) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.labelSmall,
+                    )
+                }
+
+                if (dishes.isEmpty() && onlyWithinBudget) {
+                    item(key = "l2_empty_budget") {
+                        Card(
+                            onClick = { onlyWithinBudget = false },
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            Text(
+                                text = "当前分类暂无 ≤${remainKcal.coerceAtLeast(0)} 卡的菜，试试切「半份」或点此显示全部。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -509,7 +590,7 @@ fun CanteenScreen(
                         },
                         secondaryLabel = {
                             Text(
-                                text = "${preview.kcal}卡 · $lightBadge · 蛋${preview.protein.toInt()}g · 钠${preview.sodiumMg}",
+                                text = "${preview.kcal}卡·$lightBadge·蛋${preview.protein.toInt()}g·钠${preview.sodiumMg}",
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

@@ -19,24 +19,32 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.wear.compose.foundation.BasicSwipeToDismissBox
+import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.PagerDefaults
+import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.material3.TimeText
+import kotlin.math.abs
 import com.watchdemo.sensor.data.FitRepository
 import com.watchdemo.sensor.data.MealSlot
 import com.watchdemo.sensor.service.HomeSensorHelper
@@ -289,44 +297,63 @@ private fun WearAppRouter(
                 Box(modifier = Modifier.fillMaxSize()) {
                     HorizontalPager(
                         state = pagerState,
+                        flingBehavior = PagerDefaults.snapFlingBehavior(
+                            state = pagerState,
+                            maxFlingPages = 1,
+                            snapPositionalThreshold = PagerScaffoldDefaults.HighSnapPositionalThreshold,
+                            snapAnimationSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>(),
+                        ),
+                        rotaryScrollableBehavior = null,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize(),
                     ) { page ->
-                        when (page) {
-                            0 -> TodayDeck(
-                                repository = repository,
-                                onJumpToDeck = { dest ->
-                                    scope.launch { pagerState.animateScrollToPage(dest.coerceIn(0, 4)) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val offset = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                                    val s = 1f - 0.06f * offset
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 1f - 0.22f * offset
                                 },
-                                onOpenCanteenForSlot = { slot ->
-                                    onSelectSlot(slot)
-                                    scope.launch { pagerState.animateScrollToPage(1) }
-                                },
-                                onNavigate = onNavigate,
-                            )
-                            1 -> FoodLogDeck(
-                                repository = repository,
-                                activeSlot = canteenSlot,
-                                onSelectSlot = onSelectSlot,
-                                onOpenScene = onOpenScene,
-                                onOpenTrayBuilder = onOpenTrayBuilder,
-                                onNavigate = onNavigate,
-                            )
-                            2 -> HeartRateBurnDeck(
-                                repository = repository,
-                                sensorHelper = sensorHelper,
-                                hasPermissions = hasPermissions,
-                                onRequestPermissions = onRequestPermissions,
-                                onNavigate = onNavigate,
-                            )
-                            3 -> ProgressDeck(
-                                repository = repository,
-                                onNavigate = onNavigate,
-                            )
-                            else -> SettingsMonetDeck(
-                                repository = repository,
-                                onNavigate = onNavigate,
-                            )
+                        ) {
+                            when (page) {
+                                0 -> TodayDeck(
+                                    repository = repository,
+                                    onJumpToDeck = { dest ->
+                                        scope.launch { pagerState.animateScrollToPage(dest.coerceIn(0, 4)) }
+                                    },
+                                    onOpenCanteenForSlot = { slot ->
+                                        onSelectSlot(slot)
+                                        scope.launch { pagerState.animateScrollToPage(1) }
+                                    },
+                                    onNavigate = onNavigate,
+                                )
+                                1 -> FoodLogDeck(
+                                    repository = repository,
+                                    activeSlot = canteenSlot,
+                                    onSelectSlot = onSelectSlot,
+                                    onOpenScene = onOpenScene,
+                                    onOpenTrayBuilder = onOpenTrayBuilder,
+                                    onNavigate = onNavigate,
+                                )
+                                2 -> HeartRateBurnDeck(
+                                    repository = repository,
+                                    sensorHelper = sensorHelper,
+                                    hasPermissions = hasPermissions,
+                                    onRequestPermissions = onRequestPermissions,
+                                    onNavigate = onNavigate,
+                                )
+                                3 -> ProgressDeck(
+                                    repository = repository,
+                                    onNavigate = onNavigate,
+                                )
+                                else -> SettingsMonetDeck(
+                                    repository = repository,
+                                    onNavigate = onNavigate,
+                                )
+                            }
                         }
                     }
 
@@ -340,110 +367,126 @@ private fun WearAppRouter(
                     )
                 }
             }
-            WatchRoute.CANTEEN -> CanteenScreen(
-                repository = repository,
-                initialSlot = canteenSlot,
-                initialSceneId = canteenScene,
-                onOpenTrayBuilder = onOpenTrayBuilder,
-                onOpenTodayDiary = { onNavigate(WatchRoute.TODAY_DIARY) },
-                onOpenFoodSearch = { onNavigate(WatchRoute.FOOD) },
-                onOpenQuickKcal = { onNavigate(WatchRoute.QUICK_KCAL) },
-                onOpenFavorites = { onNavigate(WatchRoute.FAVORITES) },
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.TRAY_BUILDER -> TrayBuilderScreen(
-                repository = repository,
-                initialSlot = canteenSlot,
-                onOpenQuickKcal = { onNavigate(WatchRoute.QUICK_KCAL) },
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.TODAY_DIARY -> TodayDiaryScreen(
-                repository = repository,
-                onOpenCanteen = {
-                    onNavigate(WatchRoute.HOME)
-                    scope.launch { pagerState.animateScrollToPage(1) }
-                },
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.FAVORITES -> FavoritesScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.QUICK_KCAL -> QuickKcalScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.MEAL_PLANNER -> MealPlannerScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.BURN_CALC -> BurnCalcScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.MICRO_WORKOUT -> MicroWorkoutScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.WEEKLY_REPORT -> WeeklyReportScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.BODY_FAT -> BodyFatScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.HR_LAB -> HeartRateBurnLabScreen(
-                repository = repository,
-                sensorHelper = sensorHelper,
-                onRequestPermissions = onRequestPermissions,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.MONET_THEME -> MonetThemeScreen(
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.TUTORIAL -> TutorialScreen(
-                onOpenProfile = { onNavigate(WatchRoute.PROFILE) },
-                onOpenCanteen = {
-                    onNavigate(WatchRoute.HOME)
-                    scope.launch { pagerState.animateScrollToPage(1) }
-                },
-                onOpenBurnCalc = { onNavigate(WatchRoute.BURN_CALC) },
-                onOpenWeekly = { onNavigate(WatchRoute.WEEKLY_REPORT) },
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.ACTIVITY -> ActivityScreen(
-                repository = repository,
-                sensorHelper = sensorHelper,
-                hasPermissions = hasPermissions,
-                onRequestPermissions = onRequestPermissions,
-                onOpenHrLab = {
-                    onNavigate(WatchRoute.HOME)
-                    scope.launch { pagerState.animateScrollToPage(2) }
-                },
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.WEIGHT -> WeightScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.FOOD -> FoodScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.BARCODE -> BarcodeScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.PLAN -> PlanScreen(
-                repository = repository,
-                onOpenProfile = { onNavigate(WatchRoute.PROFILE) },
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
-            WatchRoute.PROFILE -> ProfileScreen(
-                repository = repository,
-                onBack = { onNavigate(WatchRoute.HOME) },
-            )
+            else -> key(target) {
+                val dismissState = rememberSwipeToDismissBoxState()
+                BasicSwipeToDismissBox(
+                    state = dismissState,
+                    onDismissed = { onNavigate(WatchRoute.HOME) },
+                    modifier = Modifier.fillMaxSize(),
+                ) { isBackground ->
+                    if (isBackground) {
+                        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                    } else {
+                        when (target) {
+                            WatchRoute.CANTEEN -> CanteenScreen(
+                                repository = repository,
+                                initialSlot = canteenSlot,
+                                initialSceneId = canteenScene,
+                                onOpenTrayBuilder = onOpenTrayBuilder,
+                                onOpenTodayDiary = { onNavigate(WatchRoute.TODAY_DIARY) },
+                                onOpenFoodSearch = { onNavigate(WatchRoute.FOOD) },
+                                onOpenQuickKcal = { onNavigate(WatchRoute.QUICK_KCAL) },
+                                onOpenFavorites = { onNavigate(WatchRoute.FAVORITES) },
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.TRAY_BUILDER -> TrayBuilderScreen(
+                                repository = repository,
+                                initialSlot = canteenSlot,
+                                onOpenQuickKcal = { onNavigate(WatchRoute.QUICK_KCAL) },
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.TODAY_DIARY -> TodayDiaryScreen(
+                                repository = repository,
+                                onOpenCanteen = {
+                                    onNavigate(WatchRoute.HOME)
+                                    scope.launch { pagerState.animateScrollToPage(1) }
+                                },
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.FAVORITES -> FavoritesScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.QUICK_KCAL -> QuickKcalScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.MEAL_PLANNER -> MealPlannerScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.BURN_CALC -> BurnCalcScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.MICRO_WORKOUT -> MicroWorkoutScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.WEEKLY_REPORT -> WeeklyReportScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.BODY_FAT -> BodyFatScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.HR_LAB -> HeartRateBurnLabScreen(
+                                repository = repository,
+                                sensorHelper = sensorHelper,
+                                onRequestPermissions = onRequestPermissions,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.MONET_THEME -> MonetThemeScreen(
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.TUTORIAL -> TutorialScreen(
+                                onOpenProfile = { onNavigate(WatchRoute.PROFILE) },
+                                onOpenCanteen = {
+                                    onNavigate(WatchRoute.HOME)
+                                    scope.launch { pagerState.animateScrollToPage(1) }
+                                },
+                                onOpenBurnCalc = { onNavigate(WatchRoute.BURN_CALC) },
+                                onOpenWeekly = { onNavigate(WatchRoute.WEEKLY_REPORT) },
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.ACTIVITY -> ActivityScreen(
+                                repository = repository,
+                                sensorHelper = sensorHelper,
+                                hasPermissions = hasPermissions,
+                                onRequestPermissions = onRequestPermissions,
+                                onOpenHrLab = {
+                                    onNavigate(WatchRoute.HOME)
+                                    scope.launch { pagerState.animateScrollToPage(2) }
+                                },
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.WEIGHT -> WeightScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.FOOD -> FoodScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.BARCODE -> BarcodeScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.PLAN -> PlanScreen(
+                                repository = repository,
+                                onOpenProfile = { onNavigate(WatchRoute.PROFILE) },
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.PROFILE -> ProfileScreen(
+                                repository = repository,
+                                onBack = { onNavigate(WatchRoute.HOME) },
+                            )
+                            WatchRoute.HOME -> Unit
+                        }
+                    }
+                }
+            }
         }
     }
 }

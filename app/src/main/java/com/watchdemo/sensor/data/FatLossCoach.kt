@@ -214,6 +214,15 @@ object FatLossCoach {
                 carbs = ((meal.carbs * 0.5f) * 10f).roundToInt() / 10f,
                 sodiumMg = (meal.sodiumMg * 0.5f).roundToInt(),
             )
+            CanteenOilMode.LARGE_PORTION -> meal.copy(
+                title = "${meal.title}(1.5份)",
+                grams = (meal.grams * 1.5f).roundToInt(),
+                kcal = (meal.kcal * 1.5f).roundToInt(),
+                protein = ((meal.protein * 1.5f) * 10f).roundToInt() / 10f,
+                fat = ((meal.fat * 1.5f) * 10f).roundToInt() / 10f,
+                carbs = ((meal.carbs * 1.5f) * 10f).roundToInt() / 10f,
+                sodiumMg = (meal.sodiumMg * 1.5f).roundToInt(),
+            )
         }
     }
 

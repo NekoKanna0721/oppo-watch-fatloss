@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -163,7 +164,39 @@ fun ActivityScreen(
                             }
                             Spacer(Modifier.height(5.dp))
                             Text(live.coachCue, style = MaterialTheme.typography.titleSmall, color = ringColor)
-                            Text(FatLossCoach.burnEquivalentText(live.activeKcal), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val rateText = if (live.currentKcalPerMin > 0.2f) "${"%.1f".format(java.util.Locale.US, live.currentKcalPerMin)}卡/分 · " else ""
+                            Text("$rateText${FatLossCoach.burnEquivalentText(live.activeKcal)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (live.hrHistory.size >= 2 || live.zoneSeconds.sum() > 0) {
+                    item(key = "live_curve") {
+                        val fatMin = live.zoneSeconds.getOrElse(2) { 0 } / 60
+                        val fatSec = live.zoneSeconds.getOrElse(2) { 0 } % 60
+                        Card(
+                            onClick = {},
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("心率曲线", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Text("燃脂区 %02d:%02d".format(fatMin, fatSec), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                if (live.hrHistory.size >= 2) {
+                                    LiveHeartRateSparkline(bpmPoints = live.hrHistory, maxHr = plan.maxHr)
+                                }
+                                if (live.zoneSeconds.sum() > 0) {
+                                    HrZoneTimeBar(zoneSeconds = live.zoneSeconds)
+                                    Text(
+                                        text = "均${live.avgHrBpm} · 峰值${live.maxHrBpm} · 步数${live.sessionSteps}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -400,8 +433,11 @@ fun ActivityScreen(
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                     ) {
-                        val hrPart = if (w.avgHr > 0) "均心率 ${w.avgHr}" else "快速补录"
+                        val hrPart = if (w.avgHr > 0) "均心率 ${w.avgHr}" else "手动补录"
                         Text("${w.durationSec / 60}分钟 · $hrPart · ${w.steps}步", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (w.zoneSummary.isNotBlank()) {
+                            Text("区间分布：${w.zoneSummary}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

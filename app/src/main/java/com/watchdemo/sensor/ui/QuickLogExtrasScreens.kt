@@ -48,10 +48,15 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.watchdemo.sensor.R
+import com.watchdemo.sensor.data.DietLogEntry
 import com.watchdemo.sensor.data.FatLossCoach
 import com.watchdemo.sensor.data.FatLossMath
 import com.watchdemo.sensor.data.FitRepository
 import com.watchdemo.sensor.data.MealSlot
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -414,9 +419,41 @@ fun TodayDiaryScreen(
         FatLossMath.calculateAdaptiveEnergy(profile, today, weights, history)
     }
 
+    var dayOffset by remember { mutableIntStateOf(0) } // 0 = today, -1 = yesterday ... -6 = 6 days ago
+    var pastLogs by remember { mutableStateOf<List<DietLogEntry>>(emptyList()) }
     var favMode by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    val remain = energy.todayRemainingKcal
+
+    val activeDateKey = remember(dayOffset, today.dateKey) {
+        if (dayOffset == 0) {
+            today.dateKey
+        } else {
+            val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(cal.timeInMillis))
+        }
+    }
+    val activeDateLabel = remember(dayOffset, activeDateKey) {
+        when (dayOffset) {
+            0 -> "今天"
+            -1 -> "昨天"
+            -2 -> "前天"
+            else -> activeDateKey.substring(5)
+        }
+    }
+
+    LaunchedEffect(activeDateKey) {
+        if (dayOffset < 0) {
+            repository.loadDietLogsForDate(activeDateKey) { logs -> pastLogs = logs }
+        }
+    }
+
+    val displayedLogs = if (dayOffset == 0) today.dietLogs else pastLogs
+    val displayedKcal = displayedLogs.sumOf { it.kcal }
+    val displayedPro = displayedLogs.sumOf { it.protein.toDouble() }.toFloat()
+    val displayedCarb = displayedLogs.sumOf { it.carbs.toDouble() }.toFloat()
+    val displayedFat = displayedLogs.sumOf { it.fat.toDouble() }.toFloat()
+    val displayedNa = displayedLogs.sumOf { it.sodiumMg }
+    val remain = if (dayOffset == 0) energy.todayRemainingKcal else (energy.todayTargetKcal - displayedKcal)
 
     ScreenScaffold(
         scrollState = listState,
@@ -426,7 +463,7 @@ fun TodayDiaryScreen(
                 onClick = onOpenCanteen,
                 buttonSize = EdgeButtonSize.Small,
             ) {
-                Text("继续记一餐", style = MaterialTheme.typography.labelMedium)
+                Text("去记一餐", style = MaterialTheme.typography.labelMedium)
             }
         },
     ) { contentPadding ->
@@ -435,9 +472,67 @@ fun TodayDiaryScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            item(key = "hdr") { WatchPageHeader(title = "今日已吃明细", transformation = SurfaceTransformation(spec), onBack = onBack) }
+            item(key = "hdr") { WatchPageHeader(title = "饮食日记", transformation = SurfaceTransformation(spec), onBack = onBack) }
 
-            // Summary + 3 Macros Card
+            // 7-Day Date Switcher (like FoodYou / Waistline)
+            item(key = "day_nav") {
+                val prevSrc = remember { MutableInteractionSource() }
+                val nextSrc = remember { MutableInteractionSource() }
+                ButtonGroup(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    spacing = 4.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    CenteredPillButton(
+                        text = "◀",
+                        onClick = {
+                            if (dayOffset > -6) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                dayOffset -= 1
+                                feedback = null
+                            }
+                        },
+                        modifier = Modifier.weight(0.65f).animateWidth(prevSrc),
+                        height = 30.dp,
+                        interactionSource = prevSrc,
+                        textStyle = MaterialTheme.typography.labelMedium,
+                    )
+                    CenteredPillButton(
+                        text = activeDateLabel,
+                        onClick = {
+                            if (dayOffset != 0) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                dayOffset = 0
+                                feedback = null
+                            }
+                        },
+                        modifier = Modifier.weight(1.2f),
+                        height = 30.dp,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        textStyle = MaterialTheme.typography.labelMedium,
+                    )
+                    CenteredPillButton(
+                        text = "▶",
+                        onClick = {
+                            if (dayOffset < 0) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                dayOffset += 1
+                                feedback = null
+                            }
+                        },
+                        modifier = Modifier.weight(0.65f).animateWidth(nextSrc),
+                        height = 30.dp,
+                        interactionSource = nextSrc,
+                        textStyle = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+
+            // Summary + 3 Macros Proportion Bar Card
             item(key = "macros") {
                 Card(
                     onClick = {},
@@ -447,7 +542,7 @@ fun TodayDiaryScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("已吃 ${today.intakeKcal}卡", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                            Text("已吃 ${displayedKcal}卡", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                             Text(
                                 text = if (remain >= 0) "剩 ${remain}卡" else "超 ${abs(remain)}卡",
                                 style = MaterialTheme.typography.titleSmall,
@@ -455,35 +550,36 @@ fun TodayDiaryScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                        MacroProportionBar(proteinG = displayedPro, carbsG = displayedCarb, fatG = displayedFat)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            MacroMiniCell("蛋白", "${today.intakeProtein.roundToInt()}/${energy.proteinTargetG}g", MaterialTheme.colorScheme.primary)
-                            MacroMiniCell("碳水", "${today.intakeCarbs.roundToInt()}/${energy.carbsTargetG}g", MaterialTheme.colorScheme.secondary)
-                            MacroMiniCell("脂肪", "${today.intakeFat.roundToInt()}/${energy.fatTargetG}g", MaterialTheme.colorScheme.tertiary)
+                            MacroMiniCell("蛋白", "${displayedPro.roundToInt()}/${energy.proteinTargetG}g", MaterialTheme.colorScheme.primary)
+                            MacroMiniCell("碳水", "${displayedCarb.roundToInt()}/${energy.carbsTargetG}g", MaterialTheme.colorScheme.secondary)
+                            MacroMiniCell("脂肪", "${displayedFat.roundToInt()}/${energy.fatTargetG}g", MaterialTheme.colorScheme.tertiary)
                         }
                         Text(
-                            text = "今日钠：${today.intakeSodiumMg} mg (建议 <2000)",
+                            text = "钠：${displayedNa} mg (参考上限 2000)",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (today.intakeSodiumMg >= 2000) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (displayedNa >= 2000) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
 
-            // Cheat-Meal / Over-Budget 3-Day Recovery Plan
-            if (remain < -50) {
+            // Over-Budget 3-Day Adjustment Card (Today only)
+            if (dayOffset == 0 && remain < -50) {
                 item(key = "cheat_recovery") {
                     val over = abs(remain)
                     val perDay3 = (over / 3f).roundToInt().coerceAtLeast(30)
                     val walkMin = FatLossCoach.kcalToWalkMinutes(over, profile.currentWeightKg)
                     TitleCard(
                         onClick = {},
-                        title = { Text("吃撑急救 · 别焦虑！", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error) },
+                        title = { Text("今日超出 ${over} 大卡", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error) },
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     ) {
                         Text(
-                            text = "多吃 $over 卡远长不了 1 斤肉！接下来 3 天每天少吃 $perDay3 卡（少半碗饭），或快走 $walkMin 分钟即可完全抵消。",
+                            text = "接下来 3 天每天少吃约 $perDay3 卡，或快走 $walkMin 分钟就能补回缺口，不用刻意节食。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -510,20 +606,20 @@ fun TodayDiaryScreen(
                 }
             }
 
-            if (today.dietLogs.isEmpty()) {
+            if (displayedLogs.isEmpty()) {
                 item(key = "empty") {
                     TitleCard(
                         onClick = onOpenCanteen,
-                        title = { Text("今天还没记饮食", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                        title = { Text("${activeDateLabel}暂无记录", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     ) {
-                        Text("点底栏「继续记一餐」，挑居家早饭、食堂菜、肯德基或用 3 秒拼盘。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("点底部「去记一餐」即可录入饮食，支持居家早饭、食堂菜、外食和 3 秒拼盘。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             } else {
-                // Mode toggle: Tap to Delete vs Tap to Star Favorite + 1-Tap Undo
+                // Mode toggle: Today -> Undo / Delete / Fav; Past Days -> Relog to Today / Delete
                 item(key = "mode_bar") {
                     val s1 = remember { MutableInteractionSource() }
                     val s2 = remember { MutableInteractionSource() }
@@ -533,51 +629,84 @@ fun TodayDiaryScreen(
                         contentPadding = PaddingValues(0.dp),
                         transformation = SurfaceTransformation(spec),
                     ) {
-                        CenteredPillButton(
-                            text = "撤销最新1条",
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                repository.undoLastDietLog { name ->
-                                    feedback = if (name != null) "已撤销：$name" else null
-                                }
-                            },
-                            modifier = Modifier.weight(1f).animateWidth(s1),
-                            height = 33.dp,
-                            interactionSource = s1,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                            textStyle = MaterialTheme.typography.labelSmall,
-                        )
-                        CenteredPillButton(
-                            text = if (favMode) "点菜=★收藏" else "点菜=删除",
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                favMode = !favMode
-                            },
-                            modifier = Modifier.weight(1f).animateWidth(s2),
-                            height = 33.dp,
-                            interactionSource = s2,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (favMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = if (favMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                            ),
-                            textStyle = MaterialTheme.typography.labelSmall,
-                        )
+                        if (dayOffset == 0) {
+                            CenteredPillButton(
+                                text = "撤销最新1条",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    repository.undoLastDietLog { name ->
+                                        feedback = if (name != null) "已撤销：$name" else null
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).animateWidth(s1),
+                                height = 33.dp,
+                                interactionSource = s1,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                                textStyle = MaterialTheme.typography.labelSmall,
+                            )
+                            CenteredPillButton(
+                                text = if (favMode) "点菜=★收藏" else "点菜=删除",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    favMode = !favMode
+                                },
+                                modifier = Modifier.weight(1f).animateWidth(s2),
+                                height = 33.dp,
+                                interactionSource = s2,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (favMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = if (favMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                ),
+                                textStyle = MaterialTheme.typography.labelSmall,
+                            )
+                        } else {
+                            CenteredPillButton(
+                                text = if (favMode) "点菜=删除" else "点菜=复记今天",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    favMode = !favMode
+                                },
+                                modifier = Modifier.weight(1f).animateWidth(s1),
+                                height = 33.dp,
+                                interactionSource = s1,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (favMode) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (favMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                                textStyle = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                 }
 
-                items(today.dietLogs, key = { "diary_${it.id}" }) { log ->
+                items(displayedLogs, key = { "diary_${it.id}" }) { log ->
+                    val isDeleteAction = (dayOffset == 0 && !favMode) || (dayOffset < 0 && favMode)
+                    val iconRes = when {
+                        isDeleteAction -> R.drawable.ic_m3_delete
+                        dayOffset < 0 -> R.drawable.ic_m3_add
+                        else -> R.drawable.ic_m3_favorite
+                    }
                     FilledTonalButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (favMode) {
-                                repository.saveDietLogAsFavorite(log)
-                                feedback = "★ 已存常吃：${log.name}"
-                            } else {
-                                repository.deleteDietLog(log.id)
-                                feedback = "已删除：${log.name}"
+                            when {
+                                isDeleteAction -> {
+                                    repository.deleteDietLogOnDate(log.id, activeDateKey) { updated ->
+                                        if (dayOffset < 0) pastLogs = updated
+                                    }
+                                    feedback = "已删除：${log.name}"
+                                }
+                                dayOffset < 0 -> {
+                                    repository.relogMealToToday(log)
+                                    feedback = "已复记到今天：${log.name}"
+                                }
+                                else -> {
+                                    repository.saveDietLogAsFavorite(log)
+                                    feedback = "★ 已存常吃：${log.name}"
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
@@ -589,9 +718,9 @@ fun TodayDiaryScreen(
                         ),
                         icon = {
                             Icon(
-                                painter = painterResource(if (favMode) R.drawable.ic_m3_favorite else R.drawable.ic_m3_delete),
+                                painter = painterResource(iconRes),
                                 contentDescription = null,
-                                tint = if (favMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                                tint = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(16.dp),
                             )
                         },

@@ -375,12 +375,12 @@ fun SettingsMonetDeck(
             item(key = "s_about") {
                 TitleCard(
                     onClick = {},
-                    title = { Text("轻脂手表 v1.1.0 · MIT 开源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    title = { Text("轻脂手表 v1.2.0 · MIT", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
-                    Text("100% 离线零广告 · 5大横滑看板", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    Text("本地离线存储 · 无网络权限", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.height(2.dp))
                     Text("GitHub: NekoKanna0721/oppo-watch-fatloss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

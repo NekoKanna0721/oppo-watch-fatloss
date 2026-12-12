@@ -40,9 +40,10 @@ enum class MealSlot(val label: String, val budgetRatio: Float) {
 }
 
 enum class CanteenOilMode(val shortLabel: String, val detail: String) {
-    NORMAL("正常", "按食堂常规油盐计算"),
-    RINSE_OIL("涮油去皮", "去皮/过水涮油：热量-20% 钠-30%"),
-    HALF_PORTION("半份", "只吃一半控量：热量与钠减半"),
+    NORMAL("正常", "按常规一份计算"),
+    RINSE_OIL("去油", "去皮或过水涮油：热量 -20%，钠 -30%"),
+    HALF_PORTION("半份", "只吃一半：热量与钠按 0.5 倍算"),
+    LARGE_PORTION("1.5份", "加量或大份：热量与营养按 1.5 倍算"),
 }
 
 data class UserProfile(
@@ -153,6 +154,8 @@ data class WorkoutSession(
     val maxHr: Int,
     val steps: Long,
     val activeKcal: Int,
+    val fatBurnSec: Long = 0L,
+    val zoneSummary: String = "",
 )
 
 data class DailyChecklist(

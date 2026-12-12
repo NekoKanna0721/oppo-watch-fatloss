@@ -311,7 +311,7 @@ fun TodayDeck(
                 }
             }
 
-            // 4. MACROS & WATER CARD
+            // 4. MACROS & WATER CARD (3-Macro Ratio Bar + Protein + Water)
             item(key = "macros_water") {
                 Card(
                     onClick = { onNavigate(WatchRoute.TODAY_DIARY) },
@@ -320,14 +320,19 @@ fun TodayDeck(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        MacroProportionBar(
+                            proteinG = today.intakeProtein,
+                            carbsG = today.intakeCarbs,
+                            fatG = today.intakeFat,
+                        )
                         CompactBarRow("蛋白质", "${today.intakeProtein.roundToInt()}/${energy.proteinTargetG}g", animPro, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("碳水 ${today.intakeCarbs.roundToInt()}/${energy.carbsTargetG}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("碳水 ${today.intakeCarbs.roundToInt()}/${energy.carbsTargetG}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                             Text("脂肪 ${today.intakeFat.roundToInt()}/${energy.fatTargetG}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                         }
                         CompactBarRow("饮水", "${today.waterMl}/1500ml", animWat, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.secondaryContainer)
                         Text(
-                            text = "钠 ${today.intakeSodiumMg}mg · 连续打卡 ${streakDays} 天",
+                            text = "钠 ${today.intakeSodiumMg}mg · 已连续记录 ${streakDays} 天",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (today.intakeSodiumMg >= 2000) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -889,6 +894,48 @@ fun HeartRateBurnDeck(
                                 ),
                                 textStyle = MaterialTheme.typography.labelSmall,
                             )
+                        }
+                    }
+                }
+            }
+
+            // 3.5 RESTING HEART-RATE TREND CURVE (or Live Workout HR Curve)
+            if (liveWorkout.isRunning && liveWorkout.hrHistory.size >= 2) {
+                item(key = "live_hr_spark") {
+                    Card(
+                        onClick = { onNavigate(WatchRoute.ACTIVITY) },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("实时运动心率曲线", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text("均 ${liveWorkout.avgHrBpm}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                            LiveHeartRateSparkline(bpmPoints = liveWorkout.hrHistory, maxHr = plan.maxHr)
+                            if (liveWorkout.zoneSeconds.sum() > 0) {
+                                HrZoneTimeBar(zoneSeconds = liveWorkout.zoneSeconds)
+                            }
+                        }
+                    }
+                }
+            } else if (restingHrs.size >= 2) {
+                item(key = "rhr_spark") {
+                    val ordered = remember(restingHrs) { restingHrs.take(14).reversed().map { it.bpm } }
+                    val avgRhr = ordered.average().roundToInt()
+                    Card(
+                        onClick = {},
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("静息心率趋势 (${ordered.size}次)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text("均值 $avgRhr", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                            LiveHeartRateSparkline(bpmPoints = ordered, maxHr = plan.maxHr)
                         }
                     }
                 }

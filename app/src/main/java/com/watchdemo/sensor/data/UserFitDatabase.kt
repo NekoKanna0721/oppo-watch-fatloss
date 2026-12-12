@@ -9,7 +9,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     "user_fit_v1.db",
     null,
-    4,
+    5,
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -69,7 +69,9 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
                 avg_hr INTEGER NOT NULL,
                 max_hr INTEGER NOT NULL,
                 steps INTEGER NOT NULL,
-                active_kcal INTEGER NOT NULL
+                active_kcal INTEGER NOT NULL,
+                fat_burn_sec INTEGER NOT NULL DEFAULT 0,
+                zone_summary TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -106,6 +108,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         createV2Tables(db)
         createV3Tables(db)
         createV4Tables(db)
+        createV5Tables(db)
     }
 
     private fun createV2Tables(db: SQLiteDatabase) {
@@ -198,6 +201,21 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_body_metrics_ts ON body_metrics(timestamp_ms DESC)")
     }
 
+    private fun createV5Tables(db: SQLiteDatabase) {
+        val cols = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info(workouts)", null).use { c ->
+            while (c.moveToNext()) {
+                cols.add(c.getString(1))
+            }
+        }
+        if ("fat_burn_sec" !in cols) {
+            db.execSQL("ALTER TABLE workouts ADD COLUMN fat_burn_sec INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("zone_summary" !in cols) {
+            db.execSQL("ALTER TABLE workouts ADD COLUMN zone_summary TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createV2Tables(db)
@@ -207,6 +225,9 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         }
         if (oldVersion < 4) {
             createV4Tables(db)
+        }
+        if (oldVersion < 5) {
+            createV5Tables(db)
         }
     }
 
@@ -385,6 +406,8 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
             put("max_hr", session.maxHr)
             put("steps", session.steps)
             put("active_kcal", session.activeKcal)
+            put("fat_burn_sec", session.fatBurnSec)
+            put("zone_summary", session.zoneSummary)
         }
         return writableDatabase.insert("workouts", null, cv)
     }
@@ -393,7 +416,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         val list = mutableListOf<WorkoutSession>()
         readableDatabase.rawQuery(
             """
-            SELECT id, date_key, start_ms, duration_sec, avg_hr, max_hr, steps, active_kcal
+            SELECT id, date_key, start_ms, duration_sec, avg_hr, max_hr, steps, active_kcal, fat_burn_sec, zone_summary
             FROM workouts WHERE date_key = ? ORDER BY start_ms DESC
             """.trimIndent(),
             arrayOf(dateKey),
@@ -409,6 +432,8 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
                         maxHr = c.getInt(5),
                         steps = c.getLong(6),
                         activeKcal = c.getInt(7),
+                        fatBurnSec = c.getLong(8),
+                        zoneSummary = if (c.isNull(9)) "" else c.getString(9),
                     )
                 )
             }
@@ -420,7 +445,7 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         val list = mutableListOf<WorkoutSession>()
         readableDatabase.rawQuery(
             """
-            SELECT id, date_key, start_ms, duration_sec, avg_hr, max_hr, steps, active_kcal
+            SELECT id, date_key, start_ms, duration_sec, avg_hr, max_hr, steps, active_kcal, fat_burn_sec, zone_summary
             FROM workouts ORDER BY start_ms DESC LIMIT $limit
             """.trimIndent(),
             null,
@@ -436,6 +461,8 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
                         maxHr = c.getInt(5),
                         steps = c.getLong(6),
                         activeKcal = c.getInt(7),
+                        fatBurnSec = c.getLong(8),
+                        zoneSummary = if (c.isNull(9)) "" else c.getString(9),
                     )
                 )
             }

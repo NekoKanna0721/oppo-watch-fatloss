@@ -295,6 +295,56 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         writableDatabase.delete("diet_logs", "id = ?", arrayOf(id.toString()))
     }
 
+    fun deleteLatestDietLogForDate(dateKey: String): String? {
+        var latestId = -1L
+        var latestName: String? = null
+        readableDatabase.rawQuery(
+            "SELECT id, name FROM diet_logs WHERE date_key = ? ORDER BY id DESC LIMIT 1",
+            arrayOf(dateKey),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                latestId = c.getLong(0)
+                latestName = c.getString(1)
+            }
+        }
+        if (latestId > 0L) {
+            deleteDietLog(latestId)
+        }
+        return latestName
+    }
+
+    fun getRecentUniqueMeals(limit: Int = 12): List<FavoriteMeal> {
+        val list = mutableListOf<FavoriteMeal>()
+        readableDatabase.rawQuery(
+            """
+            SELECT MAX(id), name, grams, kcal, protein, fat, carbs, sodium_mg, meal_slot, COUNT(*) AS cnt
+            FROM diet_logs
+            GROUP BY name
+            ORDER BY MAX(timestamp_ms) DESC
+            LIMIT $limit
+            """.trimIndent(),
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    FavoriteMeal(
+                        id = c.getLong(0),
+                        title = c.getString(1),
+                        grams = c.getInt(2),
+                        kcal = c.getInt(3),
+                        protein = c.getFloat(4),
+                        fat = c.getFloat(5),
+                        carbs = c.getFloat(6),
+                        sodiumMg = c.getInt(7),
+                        defaultSlot = MealSlot.fromNameOrDefault(if (c.isNull(8)) null else c.getString(8)),
+                        useCount = c.getInt(9),
+                    )
+                )
+            }
+        }
+        return list
+    }
+
     fun getDietLogsForDate(dateKey: String): List<DietLogEntry> {
         val list = mutableListOf<DietLogEntry>()
         readableDatabase.rawQuery(

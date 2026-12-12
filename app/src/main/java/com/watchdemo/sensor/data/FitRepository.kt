@@ -77,6 +77,9 @@ class FitRepository private constructor(context: Context) {
     private val _favorites = MutableStateFlow<List<FavoriteMeal>>(emptyList())
     val favorites: StateFlow<List<FavoriteMeal>> = _favorites.asStateFlow()
 
+    private val _recentMeals = MutableStateFlow<List<FavoriteMeal>>(emptyList())
+    val recentMeals: StateFlow<List<FavoriteMeal>> = _recentMeals.asStateFlow()
+
     private val _bodyMetrics = MutableStateFlow<List<BodyMetricEntry>>(emptyList())
     val bodyMetrics: StateFlow<List<BodyMetricEntry>> = _bodyMetrics.asStateFlow()
 
@@ -112,6 +115,7 @@ class FitRepository private constructor(context: Context) {
             _restingHrs.value = userDb.getRecentRestingHrs(14)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
             _favorites.value = userDb.getFavoriteMeals(30)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _bodyMetrics.value = userDb.getRecentBodyMetrics(20)
             _streakDays.value = computeStreakLocked()
             _categories.value = nutritionDb.getCategories()
@@ -176,7 +180,52 @@ class FitRepository private constructor(context: Context) {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
+        }
+    }
+
+    fun addCustomTrayMeal(
+        title: String,
+        kcal: Int,
+        protein: Float,
+        fat: Float,
+        carbs: Float,
+        sodiumMg: Int,
+        slot: MealSlot = MealSlot.currentByClock(),
+    ) {
+        val entry = DietLogEntry(
+            id = 0,
+            dateKey = todayDateKey(),
+            timestampMs = System.currentTimeMillis(),
+            name = title,
+            grams = 380,
+            kcal = kcal.coerceIn(10, 3500),
+            protein = protein,
+            fat = fat,
+            carbs = carbs,
+            sodiumMg = sodiumMg,
+            barcode = null,
+            mealSlot = slot,
+        )
+        ioExecutor.execute {
+            userDb.insertDietLog(entry)
+            refreshTodayLocked(entry.dateKey)
+            _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
+            _streakDays.value = computeStreakLocked()
+        }
+    }
+
+    fun undoLastDietLog(onDone: (String?) -> Unit = {}) {
+        ioExecutor.execute {
+            val today = todayDateKey()
+            val removed = userDb.deleteLatestDietLogForDate(today)
+            refreshTodayLocked(today)
+            _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
+            _streakDays.value = computeStreakLocked()
+            onDone(removed)
         }
     }
 
@@ -185,6 +234,7 @@ class FitRepository private constructor(context: Context) {
             "早饭" -> MealSlot.BREAKFAST
             "午饭" -> MealSlot.LUNCH
             "晚饭" -> MealSlot.DINNER
+            "外食" -> MealSlot.currentByClock()
             else -> MealSlot.SNACK
         }
         val entry = DietLogEntry(
@@ -205,6 +255,7 @@ class FitRepository private constructor(context: Context) {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
         }
     }
@@ -243,6 +294,7 @@ class FitRepository private constructor(context: Context) {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
         }
     }
@@ -561,6 +613,7 @@ class FitRepository private constructor(context: Context) {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
         }
     }
@@ -585,6 +638,7 @@ class FitRepository private constructor(context: Context) {
             userDb.insertDietLog(entry)
             refreshTodayLocked(entry.dateKey)
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
         }
     }
@@ -594,6 +648,7 @@ class FitRepository private constructor(context: Context) {
             userDb.deleteDietLog(id)
             refreshTodayLocked(todayDateKey())
             _history14d.value = userDb.getDailyHistoryLastDays(14)
+            _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
         }
     }

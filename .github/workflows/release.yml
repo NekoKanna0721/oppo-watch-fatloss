@@ -53,4 +53,5 @@ jobs:
           APK="dist/qingzhi-watch-${TAG}-armeabi-v7a.apk"
           gh release create "${TAG}" "${APK}" \
             --title "轻脂手表 ${TAG}" \
+            --latest \
             --generate-notes || gh release upload "${TAG}" "${APK}" --clobber

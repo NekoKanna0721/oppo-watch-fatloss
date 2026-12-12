@@ -314,7 +314,7 @@ fun ProfileScreen(
             item(key = "about_oss") {
                 TitleCard(
                     onClick = {},
-                    title = { Text("轻脂手表 v9.0.0 · MIT 开源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    title = { Text("轻脂手表 v1.0.0 · MIT 开源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),

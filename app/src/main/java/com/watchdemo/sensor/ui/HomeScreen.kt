@@ -135,8 +135,8 @@ fun HomeScreen(
             )
             currentSlotEaten == 0 && currentSlot != MealSlot.SNACK -> Quad(
                 "现在该做：记一下学校${currentSlot.label}",
-                "食堂${currentSlot.label}建议 ${currentSlotBudget} 卡以内，菜油大记得点「去油」",
-                "去记${currentSlot.label}（84款菜）→",
+                "食堂${currentSlot.label}建议 ${currentSlotBudget} 卡，不认菜名可用「3秒拼盘」",
+                "去记${currentSlot.label}（250+款菜）→",
                 { onOpenCanteenForSlot(currentSlot) },
             )
             today.waterMl < 750 -> Quad(
@@ -208,7 +208,7 @@ fun HomeScreen(
                 Card(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onNavigate(WatchRoute.PLAN)
+                        onNavigate(if (today.dietLogs.isNotEmpty()) WatchRoute.TODAY_DIARY else WatchRoute.PLAN)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -395,6 +395,20 @@ fun HomeScreen(
                                 )
                             }
                         }
+                        if (today.dietLogs.isNotEmpty()) {
+                            Text(
+                                text = "查看 / 撤销今日已吃 (${today.dietLogs.size}条) →",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNavigate(WatchRoute.TODAY_DIARY)
+                                    }
+                                    .padding(top = 2.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -472,10 +486,10 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Protein & Water Bars
+            // 7. Protein, Macros & Water Card
             item(key = "bars") {
                 Card(
-                    onClick = { onOpenCanteenForSlot(currentSlot) },
+                    onClick = { onNavigate(WatchRoute.TODAY_DIARY) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -488,6 +502,10 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.primaryContainer,
                         )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("碳水 ${today.intakeCarbs.roundToInt()}/${energy.carbsTargetG}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("脂肪 ${today.intakeFat.roundToInt()}/${energy.fatTargetG}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        }
                         MetricBarRow(
                             label = "饮水 (排盐消水肿)",
                             valueText = "${today.waterMl}/1500ml",
@@ -507,8 +525,8 @@ fun HomeScreen(
             }
             item(key = "nav_canteen") {
                 HomeNavPill(
-                    title = "居家早餐 & 食堂 (${CanteenCatalog.items.size}款)",
-                    subtitle = "居家早饭/食堂荤素/去油半份",
+                    title = "全场景食物库 (${CanteenCatalog.items.size}款)",
+                    subtitle = "居家/食堂/KFC麦当劳/奶茶/火锅",
                     iconRes = R.drawable.ic_m3_restaurant,
                     iconTint = MaterialTheme.colorScheme.primary,
                     spec = spec,
@@ -516,10 +534,32 @@ fun HomeScreen(
                     onClick = { onOpenCanteenForSlot(currentSlot) },
                 )
             }
+            item(key = "nav_tray") {
+                HomeNavPill(
+                    title = "不知道导啥？3秒拼盘",
+                    subtitle = "不认菜名点3下 · 支持1秒盲估",
+                    iconRes = R.drawable.ic_m3_sparkle,
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.TRAY_BUILDER) },
+                )
+            }
+            item(key = "nav_diary") {
+                HomeNavPill(
+                    title = "今日已吃明细 & 撤销",
+                    subtitle = if (today.dietLogs.isNotEmpty()) "已记 ${today.dietLogs.size} 条 · 1键删/吃撑急救" else "查看三餐明细 · 三大营养素",
+                    iconRes = R.drawable.ic_m3_plan,
+                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    spec = spec,
+                    transform = SurfaceTransformation(spec),
+                    onClick = { onNavigate(WatchRoute.TODAY_DIARY) },
+                )
+            }
             item(key = "nav_favorites") {
                 HomeNavPill(
-                    title = "我常吃 & 复制昨天",
-                    subtitle = if (favorites.isNotEmpty()) "已存 ${favorites.size} 款常吃菜 · 1秒复刻" else "收藏常吃菜 · 一键复制昨天饮食",
+                    title = "最近吃过 & 复制昨天",
+                    subtitle = if (favorites.isNotEmpty()) "已存 ${favorites.size} 款常吃 · 1秒复刻" else "自动记最近吃过 · 复制昨天",
                     iconRes = R.drawable.ic_m3_favorite,
                     iconTint = MaterialTheme.colorScheme.secondary,
                     spec = spec,
@@ -530,7 +570,7 @@ fun HomeScreen(
             item(key = "nav_mealplan") {
                 HomeNavPill(
                     title = "帮我配一顿饭",
-                    subtitle = "按剩余热量标出最适合的食堂套餐",
+                    subtitle = "居家早/食堂/KFC麦当劳减脂套",
                     iconRes = R.drawable.ic_m3_sparkle,
                     iconTint = MaterialTheme.colorScheme.primary,
                     spec = spec,

@@ -77,18 +77,23 @@ fun MealPlannerScreen(
         FatLossMath.calculateAdaptiveEnergy(profile, today, weights, history)
     }
 
-    val slots = listOf("早饭", "午饭", "晚饭")
+    val slots = listOf("早饭", "午饭", "晚饭", "外食")
     val defaultIdx = remember {
         when (com.watchdemo.sensor.data.MealSlot.currentByClock()) {
             com.watchdemo.sensor.data.MealSlot.BREAKFAST -> 0
             com.watchdemo.sensor.data.MealSlot.LUNCH -> 1
-            else -> 2
+            com.watchdemo.sensor.data.MealSlot.DINNER -> 2
+            else -> 3
         }
     }
     var slotIdx by remember { mutableIntStateOf(defaultIdx) }
     val selectedSlot = slots[slotIdx]
     val combos = remember(selectedSlot) {
-        FatLossCoach.canteenCombos.filter { it.slot == selectedSlot || (selectedSlot == "晚饭" && it.slot == "加餐") }
+        when (selectedSlot) {
+            "外食" -> FatLossCoach.canteenCombos.filter { it.slot == "外食" }
+            "晚饭" -> FatLossCoach.canteenCombos.filter { it.slot == "晚饭" || it.slot == "加餐" }
+            else -> FatLossCoach.canteenCombos.filter { it.slot == selectedSlot }
+        }
     }
 
     val listState = rememberTransformingLazyColumnState()

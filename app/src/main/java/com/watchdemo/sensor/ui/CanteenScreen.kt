@@ -1,7 +1,7 @@
 package com.watchdemo.sensor.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,10 +41,8 @@ import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.LinearProgressIndicator
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -60,10 +58,19 @@ import com.watchdemo.sensor.data.QuickMealPreset
 import com.watchdemo.sensor.data.TrafficLight
 import kotlin.math.abs
 
+/**
+ * Redesigned 2-Level Zero-Friction Food Logger:
+ * Level 1: Smart time-ordered Scene Picker (11 scenes: Home, Canteen, KFC/McDonald's, Milk Tea, Hotpot...)
+ *          + 3-Sec Canteen Tray Builder + Recent/Favorites + Today Diary.
+ * Level 2: Focused Dish List with optional Brand Filter + Normal/Oil-Rinse/Half toggle + 1-Tap Undo!
+ */
 @Composable
 fun CanteenScreen(
     repository: FitRepository,
     initialSlot: MealSlot,
+    initialSceneId: String? = null,
+    onOpenTrayBuilder: (MealSlot) -> Unit,
+    onOpenTodayDiary: () -> Unit,
     onOpenFoodSearch: () -> Unit,
     onOpenQuickKcal: () -> Unit,
     onOpenFavorites: () -> Unit,
@@ -74,7 +81,6 @@ fun CanteenScreen(
     val weights by repository.weights.collectAsState()
     val history14d by repository.history14d.collectAsState()
     val haptic = LocalHapticFeedback.current
-    val listState = rememberTransformingLazyColumnState()
     val spec = rememberWatchTransformSpec()
 
     val energy = remember(profile, today, weights, history14d) {
@@ -84,461 +90,427 @@ fun CanteenScreen(
     var activeSlot by remember { mutableStateOf(initialSlot) }
     LaunchedEffect(initialSlot) { activeSlot = initialSlot }
 
-    var selectedCategory by remember {
-        mutableStateOf(
-            when (initialSlot) {
-                MealSlot.BREAKFAST -> "居家早饭"
-                MealSlot.SNACK -> "饮品零食"
-                else -> "全部"
-            }
-        )
-    }
+    var activeSceneId by remember { mutableStateOf(initialSceneId) }
+    LaunchedEffect(initialSceneId) { if (initialSceneId != null) activeSceneId = initialSceneId }
+
+    var brandFilter by remember { mutableStateOf("全部") }
     var oilModeIdx by remember { mutableIntStateOf(0) }
     var lastAddedMeal by remember { mutableStateOf<QuickMealPreset?>(null) }
-    var lastAddedText by remember { mutableStateOf<String?>(null) }
+    var lastAddedBanner by remember { mutableStateOf<String?>(null) }
     val oilMode = CanteenOilMode.entries[oilModeIdx]
 
-    val filteredItems = remember(selectedCategory) {
-        if (selectedCategory == "全部") {
-            CanteenCatalog.items
-        } else {
-            CanteenCatalog.items.filter { it.category == selectedCategory }
-        }
+    // Swipe-back from Level 2 returns to Level 1 Scene Picker instead of exiting
+    BackHandler(enabled = activeSceneId != null) {
+        activeSceneId = null
+        brandFilter = "全部"
+        oilModeIdx = 0
+        lastAddedBanner = null
+        lastAddedMeal = null
     }
 
-    val waterRatio = (today.waterMl / 1500f).coerceIn(0f, 1f)
-    val animWater by animateFloatAsState(
-        targetValue = waterRatio,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "canteenWater",
-    )
+    val currentScene = remember(activeSceneId) {
+        CanteenCatalog.scenes.firstOrNull { it.id == activeSceneId }
+    }
 
-    ScreenScaffold(
-        scrollState = listState,
-        contentPadding = PaddingValues(top = 30.dp, bottom = 68.dp, start = 8.dp, end = 8.dp),
-        edgeButton = {
-            EdgeButton(
-                onClick = onOpenFoodSearch,
-                buttonSize = EdgeButtonSize.Small,
-            ) {
-                Text("搜1662食材", style = MaterialTheme.typography.labelMedium)
-            }
-        },
-    ) { contentPadding ->
-        TransformingLazyColumn(
-            state = listState,
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            item(key = "hdr") {
-                val placeLabel = if (activeSlot == MealSlot.BREAKFAST) "居家/食堂" else "食堂"
-                WatchPageHeader(
-                    title = "记${activeSlot.label} · $placeLabel",
-                    transformation = SurfaceTransformation(spec),
-                    onBack = onBack,
-                    trailingIcon = R.drawable.ic_m3_add,
-                    onTrailingClick = onOpenQuickKcal,
-                )
-            }
+    if (currentScene == null) {
+        // ==================== LEVEL 1: SCENE PICKER ====================
+        val listState = rememberTransformingLazyColumnState()
+        val orderedScenes = remember(activeSlot) { CanteenCatalog.orderedScenesForSlot(activeSlot) }
 
-            // Live Meal-Slot + Daily Budget Strip
-            item(key = "budget") {
-                val remain = energy.todayRemainingKcal
-                val over = remain < 0
-                val slotEaten = today.kcalForSlot(activeSlot)
-                val slotBudget = FatLossMath.mealSlotBudget(energy.todayTargetKcal, activeSlot)
-                Card(
-                    onClick = onOpenQuickKcal,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (over) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
+        ScreenScaffold(
+            scrollState = listState,
+            contentPadding = PaddingValues(top = 30.dp, bottom = 68.dp, start = 8.dp, end = 8.dp),
+            edgeButton = {
+                EdgeButton(
+                    onClick = onOpenFoodSearch,
+                    buttonSize = EdgeButtonSize.Small,
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    Text("搜1662食材", style = MaterialTheme.typography.labelMedium)
+                }
+            },
+        ) { contentPadding ->
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                item(key = "hdr") {
+                    WatchPageHeader(
+                        title = "记${activeSlot.label} · 选场景",
+                        transformation = SurfaceTransformation(spec),
+                        onBack = onBack,
+                        trailingIcon = R.drawable.ic_m3_add,
+                        onTrailingClick = onOpenQuickKcal,
+                    )
+                }
+
+                // Live Budget Strip
+                item(key = "budget") {
+                    val remain = energy.todayRemainingKcal
+                    val over = remain < 0
+                    val slotEaten = today.kcalForSlot(activeSlot)
+                    val slotBudget = FatLossMath.mealSlotBudget(energy.todayTargetKcal, activeSlot)
+                    Card(
+                        onClick = onOpenTodayDiary,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (over) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${activeSlot.label} ${slotEaten}/${slotBudget}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (over) "超${abs(remain)}卡" else "全天剩 ${remain}卡",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                             Text(
-                                text = "${activeSlot.label} ${slotEaten}/${slotBudget}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (over) "超${abs(remain)}卡" else "全天剩 ${remain}卡",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
+                                text = "点此查明细 · 下方按场景选菜",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
-                        Text(
-                            text = "选餐次，点食堂菜 1 秒记入",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
                     }
                 }
-            }
 
-            // 4-Slot Meal Picker (早饭 / 午饭 / 晚饭 / 加餐)
-            item(key = "slot_picker") {
-                ButtonGroup(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    spacing = 3.dp,
-                    contentPadding = PaddingValues(0.dp),
-                    transformation = SurfaceTransformation(spec),
-                ) {
-                    MealSlot.entries.forEach { slot ->
-                        val src = remember { MutableInteractionSource() }
-                        val sel = slot == activeSlot
+                // 4-Slot Meal Picker
+                item(key = "slots") {
+                    ButtonGroup(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        spacing = 3.dp,
+                        contentPadding = PaddingValues(0.dp),
+                        transformation = SurfaceTransformation(spec),
+                    ) {
+                        MealSlot.entries.forEach { slot ->
+                            val src = remember { MutableInteractionSource() }
+                            val sel = slot == activeSlot
+                            CenteredPillButton(
+                                text = slot.label,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeSlot = slot
+                                },
+                                modifier = Modifier.weight(1f).animateWidth(src),
+                                height = 30.dp,
+                                interactionSource = src,
+                                colors = if (sel) {
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                                    )
+                                } else {
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                textStyle = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+
+                // Hero Shortcut: "不知道导入什么？3秒拼盘"
+                item(key = "tray_hero") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenTrayBuilder(activeSlot)
+                        },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            secondaryContentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        icon = {
+                            Icon(painterResource(R.drawable.ic_m3_sparkle), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        },
+                        label = { Text("不知道导啥？3秒拼盘", style = MaterialTheme.typography.titleSmall, maxLines = 1) },
+                        secondaryLabel = { Text("不认菜名点3下 · 1秒盲估", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                    )
+                }
+
+                // Quick Row: Recent/Favorites + Today Diary
+                item(key = "quick_links") {
+                    val s1 = remember { MutableInteractionSource() }
+                    val s2 = remember { MutableInteractionSource() }
+                    ButtonGroup(
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        spacing = 5.dp,
+                        contentPadding = PaddingValues(0.dp),
+                        transformation = SurfaceTransformation(spec),
+                    ) {
                         CenteredPillButton(
-                            text = slot.label,
+                            text = "最近/常吃",
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activeSlot = slot
+                                onOpenFavorites()
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .animateWidth(src),
-                            height = 30.dp,
-                            interactionSource = src,
-                            colors = if (sel) {
-                                ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                                )
-                            } else {
-                                ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            modifier = Modifier.weight(1f).animateWidth(s1),
+                            height = 33.dp,
+                            interactionSource = s1,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                            textStyle = MaterialTheme.typography.labelSmall,
+                        )
+                        CenteredPillButton(
+                            text = "已吃(${today.dietLogs.size})",
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenTodayDiary()
                             },
+                            modifier = Modifier.weight(1f).animateWidth(s2),
+                            height = 33.dp,
+                            interactionSource = s2,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            ),
                             textStyle = MaterialTheme.typography.labelSmall,
                         )
                     }
                 }
-            }
 
-            // Last logged feedback banner WITH 1-tap "存为常吃" button!
-            item(key = "toast") {
-                AnimatedVisibility(visible = lastAddedText != null, enter = fadeIn(), exit = fadeOut()) {
-                    Card(
+                item(key = "scene_hdr") {
+                    ListHeader(transformation = SurfaceTransformation(spec)) {
+                        Text("按你在哪吃选 (${CanteenCatalog.items.size}款)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // 11 Smart-Ordered Eating Scenes
+                items(orderedScenes, key = { it.id }) { scene ->
+                    val count = remember(scene.id) { CanteenCatalog.itemsForScene(scene.id).size }
+                    val iconTint = when (scene.id) {
+                        "快餐连锁", "火锅烤肉" -> MaterialTheme.colorScheme.error
+                        "奶茶咖啡", "水果零食" -> MaterialTheme.colorScheme.tertiary
+                        "居家早饭", "食堂素菜" -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    FilledTonalButton(
                         onClick = {
-                            lastAddedMeal?.let { meal ->
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                repository.toggleFavoritePreset(meal, activeSlot)
-                                lastAddedText = "★ 已收藏到「我常吃」！"
-                                lastAddedMeal = null
-                            } ?: run { lastAddedText = null }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeSceneId = scene.id
+                            brandFilter = "全部"
+                            oilModeIdx = 0
+                            lastAddedBanner = null
+                            lastAddedMeal = null
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this@item, spec),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = lastAddedText.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (lastAddedMeal != null) {
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        icon = {
+                            Icon(painterResource(R.drawable.ic_m3_restaurant), contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+                        },
+                        label = { Text("${scene.title} ($count)", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text(scene.subtitle, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+        }
+    } else {
+        // ==================== LEVEL 2: FOCUSED DISH LIST ====================
+        val listState = rememberTransformingLazyColumnState()
+        val dishes = remember(currentScene.id, brandFilter) {
+            CanteenCatalog.itemsForScene(currentScene.id, brandFilter)
+        }
+        val showOilRinse = currentScene.id in setOf("食堂荤菜", "食堂素菜", "盖饭面粉", "主食粗粮")
+
+        ScreenScaffold(
+            scrollState = listState,
+            contentPadding = PaddingValues(top = 30.dp, bottom = 36.dp, start = 8.dp, end = 8.dp),
+        ) { contentPadding ->
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                item(key = "l2_hdr") {
+                    WatchPageHeader(
+                        title = currentScene.title,
+                        transformation = SurfaceTransformation(spec),
+                        onBack = {
+                            activeSceneId = null
+                            brandFilter = "全部"
+                            oilModeIdx = 0
+                            lastAddedBanner = null
+                            lastAddedMeal = null
+                        },
+                        trailingIcon = R.drawable.ic_m3_add,
+                        onTrailingClick = onOpenQuickKcal,
+                    )
+                }
+
+                // Instant Feedback + 1-Tap Undo + 1-Tap Star Favorite!
+                item(key = "l2_toast") {
+                    AnimatedVisibility(visible = lastAddedBanner != null, enter = fadeIn(), exit = fadeOut()) {
+                        Card(
+                            onClick = {},
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this@item, spec),
+                            transformation = SurfaceTransformation(spec),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(
-                                    text = "点此收藏为「我常吃」★",
+                                    text = lastAddedBanner.orEmpty(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
+                                val uSrc = remember { MutableInteractionSource() }
+                                val fSrc = remember { MutableInteractionSource() }
+                                ButtonGroup(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    spacing = 4.dp,
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    CenteredPillButton(
+                                        text = "撤销误点",
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            repository.undoLastDietLog {
+                                                lastAddedBanner = "已撤销刚才那条记录"
+                                                lastAddedMeal = null
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).animateWidth(uSrc),
+                                        height = 28.dp,
+                                        interactionSource = uSrc,
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        ),
+                                        textStyle = MaterialTheme.typography.labelSmall,
+                                    )
+                                    CenteredPillButton(
+                                        text = "★存常吃",
+                                        onClick = {
+                                            lastAddedMeal?.let { m ->
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                repository.toggleFavoritePreset(m, activeSlot)
+                                                lastAddedBanner = "★ 已收藏：${m.title}"
+                                                lastAddedMeal = null
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).animateWidth(fSrc),
+                                        height = 28.dp,
+                                        interactionSource = fSrc,
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        ),
+                                        textStyle = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Category Filter Matrix (Home Breakfast + 6 Canteen Windows + Favorites!)
-            item(key = "cat_row1") {
-                CanteenCategoryRow(
-                    labels = listOf("全部", "居家早饭", "食堂早饭"),
-                    selected = selectedCategory,
-                    onSelect = { selectedCategory = it },
-                    modifier = Modifier.transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                )
-            }
-            item(key = "cat_row2") {
-                CanteenCategoryRow(
-                    labels = listOf("主食", "素菜", "荤菜"),
-                    selected = selectedCategory,
-                    onSelect = { selectedCategory = it },
-                    modifier = Modifier.transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                )
-            }
-            item(key = "cat_row3") {
-                val s1 = remember { MutableInteractionSource() }
-                val s2 = remember { MutableInteractionSource() }
-                val s3 = remember { MutableInteractionSource() }
-                val noodleSel = selectedCategory == "盖饭面"
-                val drinkSel = selectedCategory == "饮品零食"
-                ButtonGroup(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    spacing = 4.dp,
-                    contentPadding = PaddingValues(0.dp),
-                    transformation = SurfaceTransformation(spec),
-                ) {
-                    CenteredPillButton(
-                        text = "盖饭面",
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectedCategory = "盖饭面"
-                        },
-                        modifier = Modifier.weight(1f).animateWidth(s1),
-                        height = 32.dp,
-                        interactionSource = s1,
-                        colors = if (noodleSel) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.labelSmall,
-                    )
-                    CenteredPillButton(
-                        text = "饮品零食",
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectedCategory = "饮品零食"
-                        },
-                        modifier = Modifier.weight(1.1f).animateWidth(s2),
-                        height = 32.dp,
-                        interactionSource = s2,
-                        colors = if (drinkSel) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.labelSmall,
-                    )
-                    CenteredPillButton(
-                        text = "常吃★",
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenFavorites()
-                        },
-                        modifier = Modifier.weight(0.9f).animateWidth(s3),
-                        height = 32.dp,
-                        interactionSource = s3,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                        textStyle = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-
-            // Canteen Oil-Rinse / Half-Portion Toggle
-            item(key = "oil_mode_hdr") {
-                Text(
-                    text = "$selectedCategory (${filteredItems.size}款) · ${oilMode.shortLabel}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            item(key = "oil_mode") {
-                WatchExpressiveToggleGroup(
-                    options = listOf("正常", "去油", "半份"),
-                    selectedIndex = oilModeIdx,
-                    onSelect = { oilModeIdx = it },
-                    modifier = Modifier.transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                )
-            }
-
-            // 70-item Categorized Canteen Calorie List
-            items(filteredItems, key = { "${it.category}_${it.title}" }) { meal ->
-                val preview = FatLossCoach.applyCanteenModifier(meal, oilMode)
-                val accentColor = when (meal.light) {
-                    TrafficLight.GREEN -> MaterialTheme.colorScheme.primary
-                    TrafficLight.YELLOW -> MaterialTheme.colorScheme.tertiary
-                    TrafficLight.RED -> MaterialTheme.colorScheme.error
-                }
-                val lightBadge = when (meal.light) {
-                    TrafficLight.GREEN -> "推荐"
-                    TrafficLight.YELLOW -> "控量"
-                    TrafficLight.RED -> "偏高"
-                }
-                FilledTonalButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        repository.addCanteenMeal(meal, oilMode, activeSlot)
-                        lastAddedMeal = preview
-                        lastAddedText = "✓ 已记入${activeSlot.label}：+${preview.kcal}卡"
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    icon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_m3_add),
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    label = {
-                        Text(preview.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = "${preview.kcal}卡 · $lightBadge · 蛋${preview.protein.toInt()}g · 钠${preview.sodiumMg}",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-            }
-
-            // Today's Logged Meals (shows MealSlot badge + 1-tap delete)
-            if (today.dietLogs.isNotEmpty()) {
-                item(key = "logs_hdr") {
-                    ListHeader(transformation = SurfaceTransformation(spec)) {
-                        Text(
-                            text = "今日已记 ${today.intakeKcal}卡 (点按删)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // Single-Row Brand Quick-Filter Pills (saves vertical space so dishes show on Viewport 1!)
+                if (currentScene.brands.isNotEmpty()) {
+                    item(key = "brand_r1") {
+                        BrandPillRow(
+                            labels = currentScene.brands,
+                            selected = brandFilter,
+                            onSelect = { brandFilter = it },
+                            modifier = Modifier.transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
                         )
                     }
                 }
-                items(today.dietLogs, key = { "log_${it.id}" }) { log ->
+
+                // Portion / Oil-Rinse Toggle
+                item(key = "l2_mode") {
+                    if (showOilRinse) {
+                        WatchExpressiveToggleGroup(
+                            options = listOf("正常", "去油", "半份"),
+                            selectedIndex = oilModeIdx,
+                            onSelect = { oilModeIdx = it },
+                            modifier = Modifier.transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                        )
+                    } else {
+                        val halfSel = if (oilModeIdx == 2) 1 else 0
+                        WatchExpressiveToggleGroup(
+                            options = listOf("整份", "吃一半"),
+                            selectedIndex = halfSel,
+                            onSelect = { oilModeIdx = if (it == 1) 2 else 0 },
+                            modifier = Modifier.transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                        )
+                    }
+                }
+
+                // Dish List — IMMEDIATELY visible on Viewport 1!
+                items(dishes, key = { "${it.category}_${it.title}" }) { meal ->
+                    val preview = FatLossCoach.applyCanteenModifier(meal, oilMode)
+                    val accentColor = when (meal.light) {
+                        TrafficLight.GREEN -> MaterialTheme.colorScheme.primary
+                        TrafficLight.YELLOW -> MaterialTheme.colorScheme.tertiary
+                        TrafficLight.RED -> MaterialTheme.colorScheme.error
+                    }
+                    val lightBadge = when (meal.light) {
+                        TrafficLight.GREEN -> "推荐"
+                        TrafficLight.YELLOW -> "控量"
+                        TrafficLight.RED -> "偏高"
+                    }
                     FilledTonalButton(
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            repository.deleteDietLog(log.id)
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repository.addCanteenMeal(meal, oilMode, activeSlot)
+                            lastAddedMeal = preview
+                            lastAddedBanner = "✓ ${activeSlot.label}已记 +${preview.kcal}卡"
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, spec),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                         icon = {
                             Icon(
-                                painter = painterResource(R.drawable.ic_m3_delete),
-                                contentDescription = "删除",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp),
+                                painter = painterResource(R.drawable.ic_m3_add),
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(18.dp),
                             )
                         },
-                        label = { Text("[${log.mealSlot.label}] ${log.name}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = { Text("${log.kcal}大卡 · 钠${log.sodiumMg}mg", maxLines = 1) },
+                        label = {
+                            Text(preview.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        secondaryLabel = {
+                            Text(
+                                text = "${preview.kcal}卡 · $lightBadge · 蛋${preview.protein.toInt()}g · 钠${preview.sodiumMg}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
-                }
-            }
-
-            // Water Quick Card
-            item(key = "water") {
-                Card(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        repository.addWater(250)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("今日饮水", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
-                            Text("${today.waterMl} ml", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        LinearProgressIndicator(
-                            progress = { animWater.coerceAtLeast(0.02f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp),
-                            colors = ProgressIndicatorDefaults.colors(
-                                indicatorColor = MaterialTheme.colorScheme.secondary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ),
-                        )
-                        Spacer(Modifier.height(7.dp))
-                        val s1 = remember { MutableInteractionSource() }
-                        val s2 = remember { MutableInteractionSource() }
-                        ButtonGroup(
-                            modifier = Modifier.fillMaxWidth(),
-                            spacing = 5.dp,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            CenteredPillButton(
-                                text = "-1杯",
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    repository.addWater(-250)
-                                },
-                                modifier = Modifier.weight(0.85f).animateWidth(s1),
-                                height = 34.dp,
-                                interactionSource = s1,
-                                textStyle = MaterialTheme.typography.labelSmall,
-                            )
-                            CenteredPillButton(
-                                text = "+250ml",
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    repository.addWater(250)
-                                },
-                                modifier = Modifier.weight(1.15f).animateWidth(s2),
-                                height = 34.dp,
-                                interactionSource = s2,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                                ),
-                                textStyle = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -546,7 +518,7 @@ fun CanteenScreen(
 }
 
 @Composable
-private fun CanteenCategoryRow(
+private fun BrandPillRow(
     labels: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
@@ -569,10 +541,8 @@ private fun CanteenCategoryRow(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelect(label)
                 },
-                modifier = Modifier
-                    .weight(1f)
-                    .animateWidth(src),
-                height = 32.dp,
+                modifier = Modifier.weight(1f).animateWidth(src),
+                height = 30.dp,
                 interactionSource = src,
                 colors = if (isSel) {
                     ButtonDefaults.buttonColors(
@@ -581,7 +551,7 @@ private fun CanteenCategoryRow(
                     )
                 } else {
                     ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     )
                 },

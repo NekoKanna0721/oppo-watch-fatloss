@@ -317,6 +317,7 @@ fun FavoritesScreen(
     onBack: () -> Unit,
 ) {
     val favorites by repository.favorites.collectAsState()
+    val recentMeals by repository.recentMeals.collectAsState()
     val today by repository.todaySummary.collectAsState()
     val yesterdayCount by repository.yesterdayDietCount.collectAsState()
     val haptic = LocalHapticFeedback.current
@@ -431,6 +432,36 @@ fun FavoritesScreen(
                             textStyle = MaterialTheme.typography.labelSmall,
                         )
                     }
+                }
+            }
+
+            // Auto-Remembered Recent Meals (Zero manual starring needed!)
+            if (recentMeals.isNotEmpty()) {
+                item(key = "recent_hdr") {
+                    ListHeader(transformation = SurfaceTransformation(spec)) {
+                        Text("最近吃过 (点一下直接再记)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    }
+                }
+                items(recentMeals.take(8), key = { "rec_${it.title}" }) { rec ->
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repository.logFavoriteMeal(rec, activeSlot)
+                            bannerMsg = "✓ 已记入${activeSlot.label}：${rec.title} +${rec.kcal}卡"
+                        },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            secondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        icon = {
+                            Icon(painterResource(R.drawable.ic_m3_add), contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                        },
+                        label = { Text(rec.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text("${rec.kcal}卡 · 吃过${rec.useCount}次", maxLines = 1) },
+                    )
                 }
             }
 

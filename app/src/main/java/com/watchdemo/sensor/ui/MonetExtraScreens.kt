@@ -1,20 +1,14 @@
 package com.watchdemo.sensor.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,17 +17,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -44,7 +34,6 @@ import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
-import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -59,94 +48,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
-
-/**
- * Monet Dynamic Theme Picker (莫奈取色工坊):
- * Switch live between 6 authentic Google Material You Monet HCT palettes.
- */
-@Composable
-fun MonetThemeScreen(
-    onBack: () -> Unit,
-) {
-    val current by MonetThemeStore.palette.collectAsState()
-    val ctx = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val listState = rememberTransformingLazyColumnState()
-    val spec = rememberWatchTransformSpec()
-
-    ScreenScaffold(
-        scrollState = listState,
-        contentPadding = PaddingValues(top = 30.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
-    ) { contentPadding ->
-        TransformingLazyColumn(
-            state = listState,
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            item(key = "hdr") { WatchPageHeader(title = "莫奈取色", transformation = SurfaceTransformation(spec), onBack = onBack) }
-
-            item(key = "tip") {
-                Text(
-                    text = "点选色盘，全表实时柔和莫奈换肤",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            items(MonetPalette.entries, key = { it.id }) { p ->
-                val selected = p == current
-                FilledTonalButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        MonetThemeStore.select(ctx, p)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, spec),
-                    transformation = SurfaceTransformation(spec),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (selected) p.scheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = if (selected) p.scheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        secondaryContentColor = if (selected) p.scheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    icon = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(p.seedPreview)
-                                    .then(
-                                        if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        else Modifier
-                                    ),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(p.accentPreview),
-                            )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = if (selected) "${p.title} ✓" else p.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(p.subtitle, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                )
-            }
-        }
-    }
-}
 
 /**
  * 7-Day Fat-Loss Weekly Review & Streak (7天减脂周报).
@@ -180,14 +81,15 @@ fun WeeklyReportScreen(
         }
     }
 
+    // Strictly exclude incomplete today from projected fat loss so morning/midday intake never fakes a huge deficit.
+    val completedDays = daysData.dropLast(1).filter { it.second > 0 }
     val loggedDays = daysData.filter { it.second > 0 }
-    val avgIntake = if (loggedDays.isNotEmpty()) loggedDays.map { it.second }.average().roundToInt() else 0
+    val avgIntake = if (completedDays.isNotEmpty()) completedDays.map { it.second }.average().roundToInt() else today.intakeKcal
     val totalWorkout = daysData.sumOf { it.third }
-    val totalDeficit = loggedDays.sumOf { (_, intake, w) ->
-        (energy.sedentaryBaseKcal + 160 + w - intake)
-    }
+    val baseDailyBurn = (energy.bmrKcal * profile.activityLevel.factor).roundToInt()
+    val totalDeficit = completedDays.sumOf { (_, intake, w) -> (baseDailyBurn + w - intake) }
     val estJin = totalDeficit / 3850f // 1 斤纯脂肪 ≈ 3850 kcal
-    val underCount = loggedDays.count { (_, intake, _) -> intake <= energy.todayTargetKcal + 50 }
+    val underCount = completedDays.count { (_, intake, _) -> intake <= energy.todayTargetKcal + 50 }
 
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberWatchTransformSpec()
@@ -209,9 +111,9 @@ fun WeeklyReportScreen(
                     title = {
                         Text(
                             text = when {
-                                loggedDays.isEmpty() -> "记餐后自动生成周报"
-                                estJin >= 0f -> "本周预计瘦 ${"%.2f".format(Locale.US, estJin)} 斤"
-                                else -> "本周热量偏高"
+                                completedDays.isEmpty() -> "完整记录满 1 天后生成周报"
+                                estJin >= 0f -> "近${completedDays.size}天约瘦 ${"%.2f".format(Locale.US, estJin)} 斤"
+                                else -> "近${completedDays.size}天热量偏高"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = if (estJin >= 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
@@ -221,7 +123,7 @@ fun WeeklyReportScreen(
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 ) {
-                    Text("记录${loggedDays.size}天 · 达标${underCount}天 · 连卡${streakDays}天", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text("完整${completedDays.size}天(不含今日) · 达标${underCount}天 · 连卡${streakDays}天", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     Spacer(Modifier.height(2.dp))
                     Text("日均吃 $avgIntake 大卡 · 运动消耗 $totalWorkout 大卡", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }

@@ -17,6 +17,7 @@ import android.os.BatteryManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -131,7 +132,9 @@ class WorkoutSensorService : Service() {
     private lateinit var sensorManager: SensorManager
     private lateinit var batteryManager: BatteryManager
     private lateinit var notifManager: NotificationManager
+    private lateinit var powerManager: PowerManager
     private lateinit var repository: FitRepository
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val workerThread = HandlerThread("WorkoutSensorWorker").apply { start() }
     private lateinit var workerHandler: Handler
@@ -144,6 +147,7 @@ class WorkoutSensorService : Service() {
     private var running = false
     private var startWallMs = 0L
     private var startElapsedMs = 0L
+    private var lastTickElapsedMs = 0L
     private var autoPauseHr = true
     private var hrRegistered = false
     private var stepRegistered = false
@@ -241,6 +245,7 @@ class WorkoutSensorService : Service() {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         batteryManager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         repository = FitRepository.getInstance(this)
 
         heartRateSensor = findSensor(Sensor.TYPE_HEART_RATE, preferWakeUp = false)
@@ -309,6 +314,8 @@ class WorkoutSensorService : Service() {
         latestCoachCue = "热身起步 · PPG 预热中"
         startWallMs = System.currentTimeMillis()
         startElapsedMs = SystemClock.elapsedRealtime()
+        lastTickElapsedMs = startElapsedMs
+        acquireWorkoutWakeLock()
         wearStatus = WearStatus.UNKNOWN
         latestHrBpm = null
         latestHrAcc = SensorManager.SENSOR_STATUS_UNRELIABLE
@@ -384,6 +391,12 @@ class WorkoutSensorService : Service() {
     private fun onSecondTick() {
         val now = SystemClock.elapsedRealtime()
         val elapsedSec = ((now - startElapsedMs) / 1000L).coerceAtLeast(1L)
+        val dtSec = if (lastTickElapsedMs > 0L) {
+            ((now - lastTickElapsedMs) / 1000f).coerceIn(0.2f, 15f)
+        } else {
+            1f
+        }
+        lastTickElapsedMs = now
         val profile = repository.profile.value
 
         val hr = latestHrBpm
@@ -399,23 +412,25 @@ class WorkoutSensorService : Service() {
         lastKcalStepCount = sessionSteps
 
         val sourceLabel: String
-        if (hrValid && hr != null) {
-            hrSum += hr
+        if (hrValid) {
+            val validHr = hr!!
+            hrSum += validHr
             hrValidSamples += 1
-            val kcalPerSec = FatLossMath.keytelKcalPerSec(hr, profile)
-            accumulatedKcal += kcalPerSec
-            latestKcalPerMin = kcalPerSec * 60f
-            sourceLabel = "心率Keytel算法"
+            // Net active burn (Keytel Gross EE minus BMR) avoids double-counting resting metabolism.
+            val netKcalPerSec = FatLossMath.netActiveKcalPerSec(validHr, profile)
+            accumulatedKcal += netKcalPerSec * dtSec
+            latestKcalPerMin = netKcalPerSec * 60f
+            sourceLabel = "心率Keytel净耗"
 
             if (hrHistoryBuf.size < 20 || tickCounter % 2 == 0) {
-                hrHistoryBuf.add(hr.roundToInt())
+                hrHistoryBuf.add(validHr.roundToInt())
                 if (hrHistoryBuf.size > 48) {
                     hrHistoryBuf.removeAt(0)
                 }
             }
 
             val plan = FatLossMath.calculatePlan(profile)
-            val pct = hr / plan.maxHr.toFloat()
+            val pct = validHr / plan.maxHr.toFloat()
             val zIdx = when {
                 pct < 0.50f -> 0
                 pct < 0.60f -> 1
@@ -423,10 +438,10 @@ class WorkoutSensorService : Service() {
                 pct <= 0.85f -> 3
                 else -> 4
             }
-            zoneSecCounts[zIdx] += 1
+            zoneSecCounts[zIdx] += dtSec.roundToInt().coerceAtLeast(1)
             when {
                 pct > 0.85f -> {
-                    highHrStreakSec += 1
+                    highHrStreakSec += dtSec.roundToInt().coerceAtLeast(1)
                     latestCoachCue = "心率偏高 · 放慢脚步深呼吸"
                     if (highHrStreakSec >= 8 && elapsedSec - lastAlertElapsedSec >= 45L) {
                         vibrateCoach(isWarning = true)
@@ -435,7 +450,7 @@ class WorkoutSensorService : Service() {
                 }
                 pct >= 0.60f -> {
                     highHrStreakSec = 0
-                    latestCoachCue = "正在燃脂黄金区 · 保持当前节奏"
+                    latestCoachCue = "正在燃脂区 · 保持当前节奏"
                     if (!fatBurnEnteredNotified) {
                         fatBurnEnteredNotified = true
                         vibrateCoach(isWarning = false)
@@ -443,7 +458,7 @@ class WorkoutSensorService : Service() {
                 }
                 else -> {
                     highHrStreakSec = 0
-                    latestCoachCue = "心率偏低 · 加快步频冲进 ${plan.fatBurnLowHr}+"
+                    latestCoachCue = "心率偏低 · 加快步频进入 ${plan.fatBurnLowHr}+"
                 }
             }
         } else {
@@ -481,7 +496,7 @@ class WorkoutSensorService : Service() {
         pushStateToUi(sourceLabel, elapsedSec, curMa)
 
         if (tickCounter % 5 == 0) {
-            val hrStr = if (hrValid && hr != null) "${hr.roundToInt()} BPM" else sourceLabel
+            val hrStr = if (hrValid) "${hr!!.roundToInt()} BPM" else sourceLabel
             notifManager.notify(NOTIF_ID, buildNotification(hrStr, elapsedSec, accumulatedKcal.roundToInt()))
         }
     }
@@ -570,6 +585,7 @@ class WorkoutSensorService : Service() {
         running = false
         workerHandler.removeCallbacks(tickerRunnable)
         unregisterAllOnWorker()
+        releaseWorkoutWakeLock()
 
         val elapsedSec = if (startElapsedMs > 0L) ((SystemClock.elapsedRealtime() - startElapsedMs) / 1000L).coerceAtLeast(0L) else 0L
         val avgHr = if (hrValidSamples > 0) (hrSum / hrValidSamples).roundToInt() else 0
@@ -622,6 +638,28 @@ class WorkoutSensorService : Service() {
         hrRegistered = false
         stepRegistered = false
         llobRegistered = false
+    }
+
+    private fun acquireWorkoutWakeLock() {
+        releaseWorkoutWakeLock()
+        try {
+            val wl = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "QingZhiWatch:WorkoutWakeLock")
+            wl.setReferenceCounted(false)
+            wl.acquire(3 * 60 * 60 * 1000L) // Hard 3-hour safety ceiling
+            wakeLock = wl
+        } catch (e: Exception) {
+            Log.w(TAG, "WakeLock acquire err=${e.message}")
+        }
+    }
+
+    private fun releaseWorkoutWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (e: Exception) {
+            Log.w(TAG, "WakeLock release err=${e.message}")
+        } finally {
+            wakeLock = null
+        }
     }
 
     private fun createNotificationChannel() {

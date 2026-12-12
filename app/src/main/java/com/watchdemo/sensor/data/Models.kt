@@ -187,12 +187,6 @@ data class TodaySummary(
     fun countForSlot(slot: MealSlot): Int = dietLogs.count { it.mealSlot == slot }
 }
 
-data class FastingState(
-    val isFasting: Boolean = false,
-    val startMs: Long = 0L,
-    val targetHours: Int = 16,
-)
-
 enum class TrafficLight(val label: String) {
     GREEN("绿灯放心吃"),
     YELLOW("黄灯控量吃"),
@@ -219,15 +213,6 @@ data class QuickActivityPreset(
     val kcal: Int,
     val stepsEst: Long,
     val hint: String,
-)
-
-data class CoachAdvice(
-    val badge: String,
-    val headline: String,
-    val detail: String,
-    val ctaLabel: String,
-    val ctaTarget: String, // CANTEEN, ACTIVITY, WEIGHT, FOOD, BARCODE, PLAN
-    val tone: String,      // MINT, BLUE, GOLD, CORAL
 )
 
 data class WeightInsight(

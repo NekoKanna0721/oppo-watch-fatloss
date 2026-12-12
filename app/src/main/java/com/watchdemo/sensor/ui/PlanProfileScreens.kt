@@ -36,6 +36,7 @@ import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.watchdemo.sensor.BuildConfig
 import com.watchdemo.sensor.R
 import com.watchdemo.sensor.data.ActivityLevel
 import com.watchdemo.sensor.data.FatLossGuideContent
@@ -275,30 +276,83 @@ fun ProfileScreen(
             }
             item(key = "act_sel") {
                 val levels = ActivityLevel.entries
-                val idx = levels.indexOf(profile.activityLevel).coerceIn(0, 2)
-                WatchExpressiveToggleGroup(
-                    options = listOf("久坐", "走动", "常跑"),
-                    selectedIndex = idx,
-                    onSelect = { repository.updateProfile(profile.copy(activityLevel = levels[it])) },
-                    modifier = Modifier.transformedHeight(this, spec),
+                val idx = levels.indexOf(profile.activityLevel).coerceIn(0, levels.lastIndex)
+                val shortLabels = listOf("久坐", "走动", "常跑", "特长")
+                ButtonGroup(
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    spacing = 3.dp,
+                    contentPadding = PaddingValues(0.dp),
                     transformation = SurfaceTransformation(spec),
-                )
+                ) {
+                    shortLabels.forEachIndexed { i, lbl ->
+                        val src = remember { MutableInteractionSource() }
+                        val sel = i == idx
+                        CenteredPillButton(
+                            text = lbl,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                repository.updateProfile(profile.copy(activityLevel = levels[i]))
+                            },
+                            modifier = Modifier.weight(1f).animateWidth(src),
+                            height = 32.dp,
+                            interactionSource = src,
+                            colors = if (sel) {
+                                androidx.wear.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                androidx.wear.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
             }
             item(key = "export_hdr") {
                 ListHeader(transformation = SurfaceTransformation(spec)) {
-                    Text("数据备份 & 开源信息", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("全量备份与恢复", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             item(key = "export_btn") {
-                CenteredPillButton(
-                    text = "导出离线 JSON 备份",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        repository.exportOfflineBackupJson(ctx) { msg -> exportStatus = msg }
-                    },
+                val b1 = remember { MutableInteractionSource() }
+                val b2 = remember { MutableInteractionSource() }
+                ButtonGroup(
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                    textStyle = MaterialTheme.typography.labelMedium,
-                )
+                    spacing = 5.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    CenteredPillButton(
+                        text = "导出全量备份",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repository.exportOfflineBackupJson(ctx) { msg -> exportStatus = msg }
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(b1),
+                        height = 35.dp,
+                        interactionSource = b1,
+                        textStyle = MaterialTheme.typography.labelSmall,
+                    )
+                    CenteredPillButton(
+                        text = "恢复最近备份",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repository.importLatestBackupJson(ctx) { msg -> exportStatus = msg }
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(b2),
+                        height = 35.dp,
+                        interactionSource = b2,
+                        colors = androidx.wear.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                        textStyle = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
             if (exportStatus != null) {
                 item(key = "export_msg") {
@@ -314,7 +368,7 @@ fun ProfileScreen(
             item(key = "about_oss") {
                 TitleCard(
                     onClick = {},
-                    title = { Text("轻脂手表 v1.2.0 · MIT", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    title = { Text("轻脂手表 v${BuildConfig.VERSION_NAME} · MIT", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),

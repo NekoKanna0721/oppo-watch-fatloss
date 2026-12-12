@@ -12,9 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Authentic Google Material You Monet (HCT Tonal Spot) dark watch palettes:
- * Every surface tier carries a subtle, harmonious low-chroma tint matching its seed hue
- * while staying OLED battery-friendly (~95% black luminance).
+ * 6 curated Material 3 dark watch color palettes (low-chroma tinted dark surfaces
+ * for OLED power savings; static preset ColorSchemes, not runtime wallpaper extraction).
  */
 enum class MonetPalette(
     val id: String,

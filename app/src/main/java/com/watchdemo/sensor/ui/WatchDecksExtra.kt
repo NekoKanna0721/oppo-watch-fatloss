@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,17 +44,18 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.watchdemo.sensor.BuildConfig
 import com.watchdemo.sensor.R
 import com.watchdemo.sensor.data.FatLossMath
 import com.watchdemo.sensor.data.FitRepository
@@ -96,10 +98,13 @@ fun ProgressDeck(
         }
     }
 
+    // Strictly exclude incomplete today from projected fat-loss math so half-eaten days do not inflate deficit.
+    val completedDays = daysData.dropLast(1).filter { it.second > 0 }
     val loggedDays = daysData.filter { it.second > 0 }
-    val totalDeficit = loggedDays.sumOf { (_, intake, w) -> (energy.sedentaryBaseKcal + 160 + w - intake) }
+    val baseDailyBurn = (energy.bmrKcal * profile.activityLevel.factor).roundToInt()
+    val totalDeficit = completedDays.sumOf { (_, intake, w) -> (baseDailyBurn + w - intake) }
     val estJin = totalDeficit / 3850f
-    val underCount = loggedDays.count { (_, intake, _) -> intake <= energy.todayTargetKcal + 50 }
+    val underCount = completedDays.count { (_, intake, _) -> intake <= energy.todayTargetKcal + 50 }
     val latestW = weights.firstOrNull()?.weightKg ?: profile.currentWeightKg
     val goalText = FatLossMath.projectedGoalDateText(profile, latestW)
 
@@ -108,7 +113,7 @@ fun ProgressDeck(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 40.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -132,9 +137,9 @@ fun ProgressDeck(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
                                 text = when {
-                                    loggedDays.isEmpty() -> "7天减脂周报"
-                                    estJin >= 0f -> "本周预计瘦 ${"%.2f".format(Locale.US, estJin)} 斤"
-                                    else -> "本周摄入偏高"
+                                    completedDays.isEmpty() -> "7天减脂周报"
+                                    estJin >= 0f -> "近${completedDays.size}天约瘦 ${"%.2f".format(Locale.US, estJin)} 斤"
+                                    else -> "近${completedDays.size}天偏高"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (estJin >= 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
@@ -182,7 +187,7 @@ fun ProgressDeck(
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "记录${loggedDays.size}天 · 达标${underCount}天 · 目标${energy.todayTargetKcal}卡",
+                            text = "完整${completedDays.size}天 · 达标${underCount}天 · 目标${energy.todayTargetKcal}卡",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -277,7 +282,7 @@ fun SettingsMonetDeck(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 40.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -286,7 +291,7 @@ fun SettingsMonetDeck(
         ) {
             item(key = "m_hdr") {
                 Text(
-                    text = "莫奈取色 · ${currentPalette.title.substringAfter("· ")}",
+                    text = "配色主题 · ${currentPalette.title.substringAfter("· ")}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
@@ -345,18 +350,43 @@ fun SettingsMonetDeck(
                 )
             }
 
-            // Offline JSON Backup
+            // Full Offline JSON Backup & Restore (all 11 SQLite tables)
             item(key = "s_export") {
-                CenteredPillButton(
-                    text = "导出离线 JSON 备份",
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        repository.exportOfflineBackupJson(ctx) { msg -> exportStatus = msg }
-                    },
+                val b1 = remember { MutableInteractionSource() }
+                val b2 = remember { MutableInteractionSource() }
+                ButtonGroup(
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                    height = 36.dp,
-                    textStyle = MaterialTheme.typography.labelMedium,
-                )
+                    spacing = 5.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    CenteredPillButton(
+                        text = "导出全量备份",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repository.exportOfflineBackupJson(ctx) { msg -> exportStatus = msg }
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(b1),
+                        height = 36.dp,
+                        interactionSource = b1,
+                        textStyle = MaterialTheme.typography.labelSmall,
+                    )
+                    CenteredPillButton(
+                        text = "恢复最近备份",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repository.importLatestBackupJson(ctx) { msg -> exportStatus = msg }
+                        },
+                        modifier = Modifier.weight(1f).animateWidth(b2),
+                        height = 36.dp,
+                        interactionSource = b2,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                        textStyle = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
 
             item(key = "s_export_msg") {
@@ -375,7 +405,7 @@ fun SettingsMonetDeck(
             item(key = "s_about") {
                 TitleCard(
                     onClick = {},
-                    title = { Text("轻脂手表 v1.2.0 · MIT", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
+                    title = { Text("轻脂手表 v${BuildConfig.VERSION_NAME} · MIT", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                     transformation = SurfaceTransformation(spec),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),

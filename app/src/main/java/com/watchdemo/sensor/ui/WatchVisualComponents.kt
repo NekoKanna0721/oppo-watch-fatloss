@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,48 +45,71 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.watchdemo.sensor.R
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Top slim 5-deck pager indicator pill sitting right below TimeText.
- * Instantly communicates horizontal swipe navigation across the 5 watch decks.
+ * Rectangular-watch single-row top status bar: merges HH:mm clock + 5-deck dot bar
+ * into one compact 22dp pill, reclaiming ~20dp of vertical screen height vs curved TimeText.
  */
 @Composable
-fun DeckPagerBar(
-    currentPage: Int,
+fun CompactWatchTopBar(
+    currentPage: Int?,
     deckLabels: List<String>,
     modifier: Modifier = Modifier,
 ) {
+    val clockText by produceState(initialValue = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) {
+        while (true) {
+            value = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            delay(15_000L)
+        }
+    }
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.outlineVariant
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f))
-            .padding(horizontal = 8.dp, vertical = 2.5.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f))
+            .padding(horizontal = 9.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        deckLabels.forEachIndexed { idx, _ ->
-            val active = idx == currentPage
-            Box(
-                modifier = Modifier
-                    .height(4.5.dp)
-                    .width(if (active) 12.dp else 4.5.dp)
-                    .clip(CircleShape)
-                    .background(if (active) activeColor else inactiveColor),
-            )
-        }
-        Spacer(Modifier.width(2.dp))
         Text(
-            text = deckLabels.getOrElse(currentPage) { "" },
+            text = clockText,
             style = MaterialTheme.typography.labelSmall,
-            color = activeColor,
+            color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
+        if (currentPage != null && deckLabels.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                deckLabels.forEachIndexed { idx, _ ->
+                    val active = idx == currentPage
+                    Box(
+                        modifier = Modifier
+                            .height(4.dp)
+                            .width(if (active) 10.dp else 4.dp)
+                            .clip(CircleShape)
+                            .background(if (active) activeColor else inactiveColor),
+                    )
+                }
+            }
+            Text(
+                text = deckLabels.getOrElse(currentPage) { "" },
+                style = MaterialTheme.typography.labelSmall,
+                color = activeColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
     }
 }
 

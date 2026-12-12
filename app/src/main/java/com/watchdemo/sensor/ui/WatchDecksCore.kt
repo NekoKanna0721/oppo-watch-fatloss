@@ -119,7 +119,7 @@ fun TodayDeck(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 40.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -415,7 +415,7 @@ fun FoodLogDeck(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 40.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -747,7 +747,7 @@ fun HeartRateBurnDeck(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 40.dp, bottom = 32.dp, start = 8.dp, end = 8.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -1005,11 +1005,11 @@ fun HeartRateBurnDeck(
                         textStyle = MaterialTheme.typography.labelSmall,
                     )
                     CenteredPillButton(
-                        text = "记入 ${hrReport.totalKcal}卡",
+                        text = "记入 +${hrReport.extraVsRestKcal}净卡",
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            repository.logHeartRateSimulatedWorkout(displayHr, simMinutes, hrReport.totalKcal)
-                            loggedMsg = "✓ 已记入 +${hrReport.totalKcal}大卡"
+                            repository.logHeartRateSimulatedWorkout(displayHr, simMinutes, hrReport.extraVsRestKcal)
+                            loggedMsg = "✓ 已记入净运动消耗 +${hrReport.extraVsRestKcal}大卡"
                         },
                         modifier = Modifier.weight(1.3f).animateWidth(s2),
                         height = 33.dp,

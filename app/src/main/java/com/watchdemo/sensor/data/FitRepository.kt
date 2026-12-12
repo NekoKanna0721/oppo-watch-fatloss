@@ -1,10 +1,11 @@
 package com.watchdemo.sensor.data
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -12,6 +13,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -38,8 +40,19 @@ class FitRepository private constructor(context: Context) {
     }
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val foodQuerySeq = AtomicInteger(0)
+    private val barcodeQuerySeq = AtomicInteger(0)
     private val userDb = UserFitDatabase(context)
     private val nutritionDb = NutritionDatabase(context)
+
+    private inline fun postMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
 
     private val _profile = MutableStateFlow(UserProfile())
     val profile: StateFlow<UserProfile> = _profile.asStateFlow()
@@ -61,9 +74,6 @@ class FitRepository private constructor(context: Context) {
 
     private val _dbStats = MutableStateFlow(0 to 0) // (foodsCount, barcodesCount)
     val dbStats: StateFlow<Pair<Int, Int>> = _dbStats.asStateFlow()
-
-    private val _fasting = MutableStateFlow(FastingState())
-    val fasting: StateFlow<FastingState> = _fasting.asStateFlow()
 
     private val _yesterdaySodiumMg = MutableStateFlow(0)
     val yesterdaySodiumMg: StateFlow<Int> = _yesterdaySodiumMg.asStateFlow()
@@ -108,7 +118,6 @@ class FitRepository private constructor(context: Context) {
             _recentWorkouts.value = userDb.getRecentWorkouts(12)
             refreshTodayLocked(today)
             _checklist.value = userDb.loadChecklist(today)
-            _fasting.value = userDb.loadFastingState()
             val yest = yesterdayDateKey()
             _yesterdaySodiumMg.value = userDb.getSodiumForDate(yest)
             _yesterdayDietCount.value = userDb.getDietLogsForDate(yest).size
@@ -225,7 +234,7 @@ class FitRepository private constructor(context: Context) {
             _history14d.value = userDb.getDailyHistoryLastDays(14)
             _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
-            onDone(removed)
+            postMain { onDone(removed) }
         }
     }
 
@@ -268,7 +277,7 @@ class FitRepository private constructor(context: Context) {
             durationSec = routine.totalSec.toLong(),
             avgHr = 0,
             maxHr = 0,
-            steps = (routine.totalSec * 2L),
+            steps = 0L, // Do not fabricate steps that would subtract from real hardware NEAT
             activeKcal = routine.estKcal,
         )
         saveWorkoutSession(session)
@@ -386,13 +395,14 @@ class FitRepository private constructor(context: Context) {
                 _history14d.value = userDb.getDailyHistoryLastDays(14)
                 _streakDays.value = computeStreakLocked()
             }
-            onResult(copied)
+            postMain { onResult(copied) }
         }
     }
 
     fun loadDietLogsForDate(dateKey: String, onResult: (List<DietLogEntry>) -> Unit) {
         ioExecutor.execute {
-            onResult(userDb.getDietLogsForDate(dateKey))
+            val logs = userDb.getDietLogsForDate(dateKey)
+            postMain { onResult(logs) }
         }
     }
 
@@ -406,7 +416,8 @@ class FitRepository private constructor(context: Context) {
             _history14d.value = userDb.getDailyHistoryLastDays(14)
             _recentMeals.value = userDb.getRecentUniqueMeals(12)
             _streakDays.value = computeStreakLocked()
-            onDone(userDb.getDietLogsForDate(dateKey))
+            val updated = userDb.getDietLogsForDate(dateKey)
+            postMain { onDone(updated) }
         }
     }
 
@@ -456,8 +467,7 @@ class FitRepository private constructor(context: Context) {
         }
     }
 
-    fun logHeartRateSimulatedWorkout(hrBpm: Int, minutes: Int, kcal: Int) {
-        val estSteps = if (hrBpm >= 110) (minutes * 105L) else (minutes * 50L)
+    fun logHeartRateSimulatedWorkout(hrBpm: Int, minutes: Int, netActiveKcal: Int) {
         val session = WorkoutSession(
             id = 0,
             dateKey = todayDateKey(),
@@ -465,88 +475,59 @@ class FitRepository private constructor(context: Context) {
             durationSec = minutes * 60L,
             avgHr = hrBpm,
             maxHr = (hrBpm + 8).coerceAtMost(200),
-            steps = estSteps,
-            activeKcal = kcal.coerceAtLeast(5),
+            steps = 0L, // Simulated session does not overlap hardware step counter
+            activeKcal = netActiveKcal.coerceAtLeast(1),
         )
         saveWorkoutSession(session)
     }
 
     /**
-     * 100% offline JSON backup to app external files dir (no runtime storage permission needed on API 30).
+     * Full-database offline JSON backup (all 11 SQLite tables, schemaVersion = 2).
      */
     fun exportOfflineBackupJson(context: Context, onResult: (String) -> Unit) {
         val appCtx = context.applicationContext
         ioExecutor.execute {
             try {
-                val root = JSONObject()
-                root.put("app", "轻脂手表 (oppo-watch-fatloss)")
+                val root = userDb.exportFullTablesJson()
                 root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
-                root.put("streakDays", _streakDays.value)
-
-                val p = _profile.value
-                root.put(
-                    "profile",
-                    JSONObject().apply {
-                        put("isMale", p.isMale)
-                        put("age", p.age)
-                        put("heightCm", p.heightCm)
-                        put("currentWeightKg", p.currentWeightKg)
-                        put("targetWeightKg", p.targetWeightKg)
-                        put("dailyDeficitKcal", p.dailyDeficitKcal)
-                    }
-                )
-
-                val weightsArr = JSONArray()
-                userDb.getRecentWeights(60).forEach { w ->
-                    weightsArr.put(JSONObject().apply {
-                        put("date", w.dateKey)
-                        put("weightKg", w.weightKg)
-                    })
-                }
-                root.put("weights", weightsArr)
-
-                val bodyArr = JSONArray()
-                userDb.getRecentBodyMetrics(30).forEach { b ->
-                    bodyArr.put(JSONObject().apply {
-                        put("date", b.dateKey)
-                        put("waistCm", b.waistCm)
-                        put("neckCm", b.neckCm)
-                        put("hipCm", b.hipCm)
-                        put("bodyFatPct", b.bodyFatPct)
-                    })
-                }
-                root.put("bodyMetrics", bodyArr)
-
-                val dietsArr = JSONArray()
-                userDb.getDietLogsForDate(todayDateKey()).forEach { d ->
-                    dietsArr.put(JSONObject().apply {
-                        put("slot", d.mealSlot.label)
-                        put("name", d.name)
-                        put("kcal", d.kcal)
-                        put("protein", d.protein)
-                        put("sodiumMg", d.sodiumMg)
-                    })
-                }
-                root.put("todayDietLogs", dietsArr)
-
-                val workoutsArr = JSONArray()
-                userDb.getRecentWorkouts(30).forEach { w ->
-                    workoutsArr.put(JSONObject().apply {
-                        put("date", w.dateKey)
-                        put("minutes", w.durationSec / 60)
-                        put("avgHr", w.avgHr)
-                        put("activeKcal", w.activeKcal)
-                    })
-                }
-                root.put("recentWorkouts", workoutsArr)
+                val jsonText = root.toString(2)
 
                 val dir = appCtx.getExternalFilesDir(null) ?: appCtx.filesDir
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                val file = File(dir, "qingzhi_backup_$stamp.json")
-                file.writeText(root.toString(2), Charsets.UTF_8)
-                onResult("已导出：${file.name}")
+                val stampedFile = File(dir, "qingzhi_backup_v2_$stamp.json")
+                val latestFile = File(dir, "qingzhi_latest_backup.json")
+                stampedFile.writeText(jsonText, Charsets.UTF_8)
+                latestFile.writeText(jsonText, Charsets.UTF_8)
+                val diets = root.optJSONArray("dietLogs")?.length() ?: 0
+                val weights = root.optJSONArray("weights")?.length() ?: 0
+                postMain { onResult("已备份全部数据（${diets}饮食/${weights}体重）") }
             } catch (e: Exception) {
-                onResult("导出失败：${e.message}")
+                postMain { onResult("导出失败：${e.message}") }
+            }
+        }
+    }
+
+    /**
+     * Transactional full-database restore from qingzhi_latest_backup.json (or newest backup file).
+     */
+    fun importLatestBackupJson(context: Context, onResult: (String) -> Unit) {
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val dir = appCtx.getExternalFilesDir(null) ?: appCtx.filesDir
+                val latest = File(dir, "qingzhi_latest_backup.json").takeIf { it.exists() }
+                    ?: dir.listFiles { f -> f.isFile && f.name.startsWith("qingzhi_backup_v2_") && f.name.endsWith(".json") }
+                        ?.maxByOrNull { it.lastModified() }
+                if (latest == null) {
+                    postMain { onResult("未找到备份文件，请先导出或拷贝 qingzhi_latest_backup.json") }
+                    return@execute
+                }
+                val root = JSONObject(latest.readText(Charsets.UTF_8))
+                val (diets, weights) = userDb.importFullTablesJson(root)
+                reloadAll()
+                postMain { onResult("已恢复（${diets}饮食/${weights}体重）") }
+            } catch (e: Exception) {
+                postMain { onResult("恢复失败：${e.message}") }
             }
         }
     }
@@ -560,7 +541,7 @@ class FitRepository private constructor(context: Context) {
             durationSec = preset.minutes * 60L,
             avgHr = 0,
             maxHr = 0,
-            steps = preset.stepsEst,
+            steps = 0L, // Manual activity entry must not subtract from hardware walking steps
             activeKcal = preset.kcal,
         )
         saveWorkoutSession(session)
@@ -572,24 +553,6 @@ class FitRepository private constructor(context: Context) {
             userDb.adjustDailyStepsManual(today, deltaSteps)
             refreshTodayLocked(today)
         }
-    }
-
-    fun startFasting(targetHours: Int) {
-        val st = FastingState(isFasting = true, startMs = System.currentTimeMillis(), targetHours = targetHours)
-        _fasting.value = st
-        ioExecutor.execute { userDb.saveFastingState(st) }
-    }
-
-    fun stopFasting() {
-        val st = _fasting.value.copy(isFasting = false)
-        _fasting.value = st
-        ioExecutor.execute { userDb.saveFastingState(st) }
-    }
-
-    fun setFastingTargetHours(hours: Int) {
-        val st = _fasting.value.copy(targetHours = hours.coerceIn(12, 20))
-        _fasting.value = st
-        ioExecutor.execute { userDb.saveFastingState(st) }
     }
 
     fun updateProfile(newProfile: UserProfile) {
@@ -712,7 +675,7 @@ class FitRepository private constructor(context: Context) {
     fun saveCustomBarcode(product: BarcodeProduct, onDone: () -> Unit = {}) {
         ioExecutor.execute {
             userDb.saveCustomBarcode(product.copy(isCustom = true))
-            onDone()
+            postMain { onDone() }
         }
     }
 
@@ -723,6 +686,7 @@ class FitRepository private constructor(context: Context) {
         onResult: (List<FoodItem>) -> Unit,
     ) {
         val threshold = _profile.value.highSodiumThresholdMg
+        val seq = foodQuerySeq.incrementAndGet()
         ioExecutor.execute {
             val res = nutritionDb.searchFoods(
                 query = query,
@@ -731,7 +695,11 @@ class FitRepository private constructor(context: Context) {
                 highSodiumThreshold = threshold,
                 limit = 45,
             )
-            onResult(res)
+            postMain {
+                if (foodQuerySeq.get() == seq) {
+                    onResult(res)
+                }
+            }
         }
     }
 
@@ -739,6 +707,7 @@ class FitRepository private constructor(context: Context) {
         digits: String,
         onResult: (List<BarcodeProduct>) -> Unit,
     ) {
+        val seq = barcodeQuerySeq.incrementAndGet()
         ioExecutor.execute {
             val custom = userDb.searchCustomBarcodes(digits)
             val bundled = nutritionDb.searchBarcodes(digits, limit = 18)
@@ -750,7 +719,12 @@ class FitRepository private constructor(context: Context) {
             for (b in bundled) {
                 if (seen.add(b.barcode)) merged.add(b)
             }
-            onResult(merged.take(20))
+            val finalResults = merged.take(20)
+            postMain {
+                if (barcodeQuerySeq.get() == seq) {
+                    onResult(finalResults)
+                }
+            }
         }
     }
 
@@ -800,5 +774,70 @@ class FitRepository private constructor(context: Context) {
             if (count > 365) break
         }
         return count
+    }
+
+    /**
+     * In-memory anonymized demo state for debug screenshot generation only.
+     * Never writes to SQLite. Stripped by R8 in release builds via BuildConfig.DEBUG guard.
+     */
+    internal fun applyDebugDemoState() {
+        val today = todayDateKey()
+        val now = System.currentTimeMillis()
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        _profile.value = UserProfile(
+            isMale = true,
+            age = 22,
+            heightCm = 175,
+            currentWeightKg = 72.0f,
+            targetWeightKg = 65.0f,
+            dailyDeficitKcal = 400,
+            activityLevel = ActivityLevel.LIGHT,
+            highSodiumThresholdMg = 600,
+        )
+        _weights.value = listOf(
+            WeightEntry(1, today, now, 72.0f),
+            WeightEntry(2, fmt.format(Date(now - 2 * 86_400_000L)), now - 2 * 86_400_000L, 72.3f),
+            WeightEntry(3, fmt.format(Date(now - 5 * 86_400_000L)), now - 5 * 86_400_000L, 72.6f),
+            WeightEntry(4, fmt.format(Date(now - 8 * 86_400_000L)), now - 8 * 86_400_000L, 72.9f),
+        )
+        _restingHrs.value = listOf(
+            RestingHrEntry(1, today, now, 62),
+            RestingHrEntry(2, fmt.format(Date(now - 86_400_000L)), now - 86_400_000L, 64),
+            RestingHrEntry(3, fmt.format(Date(now - 2 * 86_400_000L)), now - 2 * 86_400_000L, 63),
+            RestingHrEntry(4, fmt.format(Date(now - 3 * 86_400_000L)), now - 3 * 86_400_000L, 65),
+        )
+        val demoLogs = listOf(
+            DietLogEntry(1, today, now - 7_200_000L, "去皮卤鸡腿 + 青菜", 320, 310, 31f, 11f, 14f, 760, null, MealSlot.LUNCH),
+            DietLogEntry(2, today, now - 7_100_000L, "食堂米饭(半碗)", 100, 116, 2.6f, 0.3f, 25.6f, 5, null, MealSlot.LUNCH),
+            DietLogEntry(3, today, now - 21_600_000L, "纯牛奶 + 水煮蛋×2 + 燕麦", 360, 340, 21f, 12f, 36f, 190, null, MealSlot.BREAKFAST),
+        )
+        _todaySummary.value = TodaySummary(
+            dateKey = today,
+            intakeKcal = demoLogs.sumOf { it.kcal },
+            intakeProtein = demoLogs.sumOf { it.protein.toDouble() }.toFloat(),
+            intakeCarbs = demoLogs.sumOf { it.carbs.toDouble() }.toFloat(),
+            intakeFat = demoLogs.sumOf { it.fat.toDouble() }.toFloat(),
+            intakeSodiumMg = demoLogs.sumOf { it.sodiumMg },
+            waterMl = 1000,
+            dailySteps = 6420L,
+            neatKcal = 264,
+            bonusNeatKcal = 100,
+            workoutKcal = 165,
+            workoutSteps = 0L,
+            workoutMinutes = 25,
+            dietLogs = demoLogs,
+            workouts = emptyList(),
+        )
+        _history14d.value = (1..6).map { offset ->
+            val dk = fmt.format(Date(now - offset * 86_400_000L))
+            val kcal = listOf(1680, 1790, 1620, 1840, 1710, 1650)[offset - 1]
+            DailyHistoryPoint(dk, kcal, if (offset % 2 == 0) 180 else 0)
+        }
+        _recentMeals.value = listOf(
+            FavoriteMeal(1, "纯牛奶 + 水煮蛋×2", 350, 285, 20f, 15f, 13f, 220, MealSlot.BREAKFAST, 5),
+            FavoriteMeal(2, "去皮卤鸡腿", 150, 185, 26f, 8f, 2f, 540, MealSlot.LUNCH, 4),
+            FavoriteMeal(3, "食堂米饭(半碗)", 100, 116, 2.6f, 0.3f, 25.6f, 5, MealSlot.LUNCH, 6),
+        )
+        _streakDays.value = 7
     }
 }

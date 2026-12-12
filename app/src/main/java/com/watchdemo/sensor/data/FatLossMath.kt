@@ -112,60 +112,64 @@ object FatLossMath {
         val bmr = plan.bmrKcal
         val floorKcal = if (profile.isMale) 1350 else 1200
 
-        // 1. Zero double-counting baseline: pure sitting BMR*1.15 + real campus walking + logged PE/exercise
+        // 1. Zero double-counting baseline: BMR*1.15 sitting base + max(real steps, activityLevel allowance) + net workouts
         val sedentaryBase = (bmr * 1.15f).roundToInt()
+        val levelAllowance = (bmr * (profile.activityLevel.factor - 1.15f).coerceAtLeast(0f)).roundToInt()
         val neatSteps = (today.dailySteps - today.workoutSteps).coerceAtLeast(0L)
         val realStepKcal = (neatSteps * kcalPerStep(profile.currentWeightKg)).roundToInt()
-        // Morning floor of 160 kcal prevents artificially tiny breakfast budget; replaced 1:1 once steps pass ~3800
-        val effectiveWalkKcal = max(realStepKcal, 160)
+        val effectiveWalkKcal = max(realStepKcal, levelAllowance)
         val measuredActivity = effectiveWalkKcal + today.workoutKcal
-        val formulaTdee = (sedentaryBase + measuredActivity).coerceIn((bmr * 1.15f).roundToInt(), (bmr * 2.15f).roundToInt())
+        val formulaTdee = (sedentaryBase + measuredActivity).coerceIn(sedentaryBase, (bmr * 2.15f).roundToInt())
 
-        // 2. Adaptive TDEE calibration (OpenMacro / nSuns energy balance solver)
-        val loggedPastDays = history14d.filter { it.intakeKcal >= 400 }
+        // 2. Adaptive TDEE calibration strictly over COMPLETED past days + time-aligned EWMA weight window
+        val completedPastDays = history14d.filter { it.dateKey < today.dateKey && it.intakeKcal >= 400 }
         val ewmaSeries = computeGapAwareEwma(weightsNewestFirst)
+        val oldestDietDate = completedPastDays.minOfOrNull { it.dateKey }
+        val anchorStartDate = oldestDietDate?.let { shiftDateKey(it, -2) }
+        val alignedWeights = if (anchorStartDate != null) {
+            ewmaSeries.filter { (entry, _) -> entry.dateKey >= anchorStartDate && entry.dateKey < today.dateKey }
+        } else {
+            emptyList()
+        }
+
         var effectiveTdee = formulaTdee
         var isAdaptive = false
         val calibrationLabel: String
 
-        if (loggedPastDays.size >= 5 && ewmaSeries.size >= 3) {
-            val newest = ewmaSeries.last()
-            val oldest = ewmaSeries.first()
+        if (completedPastDays.size >= 5 && alignedWeights.size >= 2) {
+            val newest = alignedWeights.last()
+            val oldest = alignedWeights.first()
             val spanDays = ((newest.first.timestampMs - oldest.first.timestampMs) / 86_400_000f)
             if (spanDays >= 5f) {
-                val avgIntake = loggedPastDays.map { it.intakeKcal }.average().toFloat()
+                val avgIntake = completedPastDays.map { it.intakeKcal }.average().toFloat()
                 val trendDeltaKg = newest.second - oldest.second
                 val impliedTdee = avgIntake - (trendDeltaKg * KCAL_PER_KG_TISSUE / spanDays)
                 val clampedImplied = impliedTdee.coerceIn(bmr * 1.05f, bmr * 2.15f)
-                // Smooth blend weight grows from 0.25 (5 days) -> 0.75 (14+ days)
-                val confidence = ((loggedPastDays.size - 3) / 14f).coerceIn(0.25f, 0.75f)
+                val confidence = ((completedPastDays.size - 3) / 14f).coerceIn(0.25f, 0.75f)
                 effectiveTdee = (formulaTdee * (1f - confidence) + clampedImplied * confidence).roundToInt()
                 isAdaptive = true
-                calibrationLabel = if (loggedPastDays.size >= 10) {
-                    "已锁定真实代谢"
+                calibrationLabel = if (completedPastDays.size >= 10) {
+                    "已按历史趋势校准"
                 } else {
-                    "自适应校准中 (${loggedPastDays.size}/10天)"
+                    "趋势校准中 (${completedPastDays.size}/10天)"
                 }
             } else {
-                calibrationLabel = "基础+实测步数 (${loggedPastDays.size}天)"
+                calibrationLabel = "公式+步数 (${completedPastDays.size}天)"
             }
         } else {
-            calibrationLabel = "基础+实测步数"
+            calibrationLabel = "公式+步数"
         }
 
-        // 3. Rolling 7-Day Calorie Bank (smooths oily school canteen meals without panic)
+        // 3. Rolling 7-Day Calorie Bank over completed past days
         val baseDailyTarget = (effectiveTdee - profile.dailyDeficitKcal).coerceAtLeast(floorKcal)
         val past6Days = history14d
-            .filter { it.dateKey != today.dateKey && it.intakeKcal >= 300 }
+            .filter { it.dateKey < today.dateKey && it.intakeKcal >= 300 }
             .take(6)
 
-        // Positive balance means user ate LESS than target on earlier days (banked credit)
-        // Negative balance means user ate MORE than target on earlier days (gentle rebalance needed)
         val pastBankBalance = past6Days.sumOf { day ->
-            val dayTarget = (sedentaryBase + 160 + day.workoutKcal - profile.dailyDeficitKcal).coerceAtLeast(floorKcal)
+            val dayTarget = (sedentaryBase + levelAllowance + day.workoutKcal - profile.dailyDeficitKcal).coerceAtLeast(floorKcal)
             dayTarget - day.intakeKcal
         }
-        // Spread only 1/4 of rolling balance onto today, clamped to [-140, +140] kcal
         val gentleTodayAdj = (pastBankBalance / 4f).roundToInt().coerceIn(-140, 140)
         val todayTarget = (baseDailyTarget + gentleTodayAdj).coerceAtLeast(floorKcal)
         val todayRemain = todayTarget - today.intakeKcal
@@ -175,7 +179,7 @@ object FatLossMath {
         val fatTargetG = ((todayTarget * 0.25f) / 9f).roundToInt().coerceAtLeast(35)
         val carbsTargetG = ((todayTarget - proteinTargetG * 4 - fatTargetG * 9).coerceAtLeast(200) / 4f).roundToInt()
 
-        // Real-time calories burned up to this exact minute of the day
+        // Real-time calories burned up to this exact minute of the day (basal + steps + NET workouts)
         val calNow = Calendar.getInstance()
         val minsPassed = (calNow.get(Calendar.HOUR_OF_DAY) * 60 + calNow.get(Calendar.MINUTE)).coerceIn(1, 1440)
         val naturalBurnSoFar = (sedentaryBase * (minsPassed / 1440f)).roundToInt()
@@ -192,7 +196,7 @@ object FatLossMath {
             effectiveTdeeKcal = effectiveTdee,
             calibrationLabel = calibrationLabel,
             isAdaptiveCalibrated = isAdaptive,
-            loggedDaysCount = loggedPastDays.size,
+            loggedDaysCount = completedPastDays.size,
             todayTargetKcal = todayTarget,
             todayRemainingKcal = todayRemain,
             weeklyBankAdjustmentKcal = gentleTodayAdj,
@@ -204,7 +208,7 @@ object FatLossMath {
     }
 
     /**
-     * Keytel et al. (2005) heart-rate energy expenditure formula (kcal per second).
+     * Keytel et al. (2005) gross heart-rate energy expenditure formula (kcal per second).
      */
     fun keytelKcalPerSec(hrBpm: Float, profile: UserProfile): Float {
         if (hrBpm < 45f) return 0f
@@ -216,7 +220,31 @@ object FatLossMath {
         return max(0f, kcalPerMin / 60f)
     }
 
+    /**
+     * Net active expenditure (Keytel Gross EE minus BMR/sec) so workout activeKcal
+     * never double-counts resting metabolism when summed with daily basal burn.
+     */
+    fun netActiveKcalPerSec(hrBpm: Float, profile: UserProfile): Float {
+        val gross = keytelKcalPerSec(hrBpm, profile)
+        val bmrPerSec = calculatePlan(profile).bmrKcal / 86_400f
+        return max(0f, gross - bmrPerSec)
+    }
+
     fun kcalPerStep(weightKg: Float): Float = 0.04f * (weightKg / 70f)
+
+    private fun shiftDateKey(dateKey: String, deltaDays: Int): String {
+        return try {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = fmt.parse(dateKey) ?: return dateKey
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, deltaDays)
+            }
+            fmt.format(cal.time)
+        } catch (_: Exception) {
+            dateKey
+        }
+    }
 
     fun hrZoneLabel(hrBpm: Float?, profile: UserProfile): String {
         if (hrBpm == null || hrBpm <= 0f) return "PPG预热中"
@@ -405,7 +433,8 @@ object FatLossMath {
             restKcalSameTime = restSame,
             extraVsRestKcal = extra,
             multiplierVsRest = mult,
-            fatGrams = (total / 7.7f).roundToInt(),
+            // Energy-deficit equivalent based on NET extra burn above resting (not claiming 100% fat oxidation)
+            fatGrams = (extra / 7.7f).roundToInt(),
             riceBowls = total / 232f,
         )
     }

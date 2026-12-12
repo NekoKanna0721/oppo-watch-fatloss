@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+import org.json.JSONObject
 
 class UserFitDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -11,6 +13,10 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
     null,
     5,
 ) {
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+    }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -571,32 +577,6 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         writableDatabase.insertWithOnConflict("water_logs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun loadFastingState(): FastingState {
-        readableDatabase.rawQuery(
-            "SELECT is_fasting, start_ms, target_hours FROM fasting_state WHERE id = 1",
-            null,
-        ).use { c ->
-            if (c.moveToFirst()) {
-                return FastingState(
-                    isFasting = c.getInt(0) == 1,
-                    startMs = c.getLong(1),
-                    targetHours = c.getInt(2).coerceIn(12, 24),
-                )
-            }
-        }
-        return FastingState()
-    }
-
-    fun saveFastingState(state: FastingState) {
-        val cv = ContentValues().apply {
-            put("id", 1)
-            put("is_fasting", if (state.isFasting) 1 else 0)
-            put("start_ms", state.startMs)
-            put("target_hours", state.targetHours)
-        }
-        writableDatabase.insertWithOnConflict("fasting_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
     fun getSodiumForDate(dateKey: String): Int {
         readableDatabase.rawQuery(
             "SELECT COALESCE(SUM(sodium_mg), 0) FROM diet_logs WHERE date_key = ?",
@@ -815,14 +795,21 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
         val src = getDietLogsForDate(fromDateKey)
         if (src.isEmpty()) return 0
         val now = System.currentTimeMillis()
-        src.reversed().forEachIndexed { idx, entry ->
-            insertDietLog(
-                entry.copy(
-                    id = 0,
-                    dateKey = toDateKey,
-                    timestampMs = now + idx,
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            src.reversed().forEachIndexed { idx, entry ->
+                insertDietLog(
+                    entry.copy(
+                        id = 0,
+                        dateKey = toDateKey,
+                        timestampMs = now + idx,
+                    )
                 )
-            )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
         return src.size
     }
@@ -885,5 +872,363 @@ class UserFitDatabase(context: Context) : SQLiteOpenHelper(
             while (c.moveToNext()) set.add(c.getString(0))
         }
         return set
+    }
+
+    // === Full Offline Backup Export & Transactional Restore (schemaVersion = 2) ===
+
+    fun exportFullTablesJson(): JSONObject {
+        val rdb = readableDatabase
+        val root = JSONObject()
+        root.put("schemaVersion", 2)
+        root.put("app", "oppo-watch-fatloss")
+
+        val p = loadProfile()
+        root.put(
+            "profile",
+            JSONObject().apply {
+                put("isMale", p.isMale)
+                put("age", p.age)
+                put("heightCm", p.heightCm)
+                put("currentWeightKg", p.currentWeightKg)
+                put("targetWeightKg", p.targetWeightKg)
+                put("dailyDeficitKcal", p.dailyDeficitKcal)
+                put("activityLevel", p.activityLevel.name)
+                put("highSodiumThresholdMg", p.highSodiumThresholdMg)
+            }
+        )
+
+        val weightsArr = JSONArray()
+        rdb.rawQuery("SELECT date_key, timestamp_ms, weight_kg FROM weights ORDER BY timestamp_ms ASC", null).use { c ->
+            while (c.moveToNext()) {
+                weightsArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("timestampMs", c.getLong(1))
+                    put("weightKg", c.getDouble(2))
+                })
+            }
+        }
+        root.put("weights", weightsArr)
+
+        val dietsArr = JSONArray()
+        rdb.rawQuery(
+            "SELECT date_key, timestamp_ms, name, grams, kcal, protein, fat, carbs, sodium_mg, barcode, meal_slot FROM diet_logs ORDER BY timestamp_ms ASC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                dietsArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("timestampMs", c.getLong(1))
+                    put("name", c.getString(2))
+                    put("grams", c.getInt(3))
+                    put("kcal", c.getInt(4))
+                    put("protein", c.getDouble(5))
+                    put("fat", c.getDouble(6))
+                    put("carbs", c.getDouble(7))
+                    put("sodiumMg", c.getInt(8))
+                    if (!c.isNull(9)) put("barcode", c.getString(9))
+                    put("mealSlot", if (c.isNull(10)) "LUNCH" else c.getString(10))
+                })
+            }
+        }
+        root.put("dietLogs", dietsArr)
+
+        val workoutsArr = JSONArray()
+        rdb.rawQuery(
+            "SELECT date_key, start_ms, duration_sec, avg_hr, max_hr, steps, active_kcal, fat_burn_sec, zone_summary FROM workouts ORDER BY start_ms ASC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                workoutsArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("startMs", c.getLong(1))
+                    put("durationSec", c.getLong(2))
+                    put("avgHr", c.getInt(3))
+                    put("maxHr", c.getInt(4))
+                    put("steps", c.getLong(5))
+                    put("activeKcal", c.getInt(6))
+                    put("fatBurnSec", c.getLong(7))
+                    put("zoneSummary", if (c.isNull(8)) "" else c.getString(8))
+                })
+            }
+        }
+        root.put("workouts", workoutsArr)
+
+        val bodyArr = JSONArray()
+        rdb.rawQuery("SELECT date_key, timestamp_ms, waist_cm, neck_cm, hip_cm, body_fat_pct FROM body_metrics ORDER BY timestamp_ms ASC", null).use { c ->
+            while (c.moveToNext()) {
+                bodyArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("timestampMs", c.getLong(1))
+                    put("waistCm", c.getDouble(2))
+                    put("neckCm", c.getDouble(3))
+                    put("hipCm", c.getDouble(4))
+                    put("bodyFatPct", c.getDouble(5))
+                })
+            }
+        }
+        root.put("bodyMetrics", bodyArr)
+
+        val favArr = JSONArray()
+        rdb.rawQuery("SELECT title, grams, kcal, protein, fat, carbs, sodium_mg, default_slot, use_count FROM favorite_meals ORDER BY id ASC", null).use { c ->
+            while (c.moveToNext()) {
+                favArr.put(JSONObject().apply {
+                    put("title", c.getString(0))
+                    put("grams", c.getInt(1))
+                    put("kcal", c.getInt(2))
+                    put("protein", c.getDouble(3))
+                    put("fat", c.getDouble(4))
+                    put("carbs", c.getDouble(5))
+                    put("sodiumMg", c.getInt(6))
+                    put("defaultSlot", c.getString(7))
+                    put("useCount", c.getInt(8))
+                })
+            }
+        }
+        root.put("favorites", favArr)
+
+        val bcArr = JSONArray()
+        rdb.rawQuery("SELECT barcode, name, brand, quantity, kcal, protein, fat, carbs, sodium_mg, updated_ms FROM custom_barcodes", null).use { c ->
+            while (c.moveToNext()) {
+                bcArr.put(JSONObject().apply {
+                    put("barcode", c.getString(0))
+                    put("name", c.getString(1))
+                    put("brand", c.getString(2))
+                    put("quantity", c.getString(3))
+                    put("kcal", c.getDouble(4))
+                    put("protein", c.getDouble(5))
+                    put("fat", c.getDouble(6))
+                    put("carbs", c.getDouble(7))
+                    if (!c.isNull(8)) put("sodiumMg", c.getDouble(8))
+                    put("updatedMs", c.getLong(9))
+                })
+            }
+        }
+        root.put("customBarcodes", bcArr)
+
+        val rhrArr = JSONArray()
+        rdb.rawQuery("SELECT date_key, timestamp_ms, bpm FROM resting_hr ORDER BY timestamp_ms ASC", null).use { c ->
+            while (c.moveToNext()) {
+                rhrArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("timestampMs", c.getLong(1))
+                    put("bpm", c.getInt(2))
+                })
+            }
+        }
+        root.put("restingHrs", rhrArr)
+
+        val waterArr = JSONArray()
+        rdb.rawQuery("SELECT date_key, ml FROM water_logs ORDER BY date_key ASC", null).use { c ->
+            while (c.moveToNext()) {
+                waterArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("ml", c.getInt(1))
+                })
+            }
+        }
+        root.put("waterLogs", waterArr)
+
+        val stepsArr = JSONArray()
+        rdb.rawQuery("SELECT date_key, boot_baseline, latest_boot, steps FROM daily_steps ORDER BY date_key ASC", null).use { c ->
+            while (c.moveToNext()) {
+                stepsArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("bootBaseline", c.getLong(1))
+                    put("latestBoot", c.getLong(2))
+                    put("steps", c.getLong(3))
+                })
+            }
+        }
+        root.put("dailySteps", stepsArr)
+
+        val checksArr = JSONArray()
+        rdb.rawQuery("SELECT date_key, weighed, under_cal, under_na, worked_out FROM daily_checks ORDER BY date_key ASC", null).use { c ->
+            while (c.moveToNext()) {
+                checksArr.put(JSONObject().apply {
+                    put("dateKey", c.getString(0))
+                    put("weighed", c.getInt(1))
+                    put("underCal", c.getInt(2))
+                    put("underNa", c.getInt(3))
+                    put("workedOut", c.getInt(4))
+                })
+            }
+        }
+        root.put("dailyChecks", checksArr)
+
+        return root
+    }
+
+    fun importFullTablesJson(root: JSONObject): Pair<Int, Int> {
+        val ver = root.optInt("schemaVersion", 0)
+        require(ver >= 2) { "备份文件版本过旧，缺少完整数据表" }
+
+        val db = writableDatabase
+        var dietCount = 0
+        var weightCount = 0
+        db.beginTransaction()
+        try {
+            root.optJSONObject("profile")?.let { p ->
+                val act = ActivityLevel.entries.firstOrNull { it.name == p.optString("activityLevel") } ?: ActivityLevel.LIGHT
+                saveProfile(
+                    UserProfile(
+                        isMale = p.optBoolean("isMale", true),
+                        age = p.optInt("age", 18).coerceIn(10, 100),
+                        heightCm = p.optInt("heightCm", 175).coerceIn(120, 230),
+                        currentWeightKg = p.optDouble("currentWeightKg", 75.0).toFloat().coerceIn(30f, 220f),
+                        targetWeightKg = p.optDouble("targetWeightKg", 68.0).toFloat().coerceIn(30f, 220f),
+                        dailyDeficitKcal = p.optInt("dailyDeficitKcal", 400).coerceIn(100, 1000),
+                        activityLevel = act,
+                        highSodiumThresholdMg = p.optInt("highSodiumThresholdMg", 600).coerceIn(200, 3000),
+                    )
+                )
+            }
+
+            listOf("weights", "diet_logs", "workouts", "body_metrics", "favorite_meals", "custom_barcodes", "resting_hr", "water_logs", "daily_steps", "daily_checks")
+                .forEach { table -> db.delete(table, null, null) }
+
+            root.optJSONArray("weights")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    insertWeight(o.getString("dateKey"), o.getLong("timestampMs"), o.getDouble("weightKg").toFloat())
+                    weightCount += 1
+                }
+            }
+            root.optJSONArray("dietLogs")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    insertDietLog(
+                        DietLogEntry(
+                            id = 0,
+                            dateKey = o.getString("dateKey"),
+                            timestampMs = o.getLong("timestampMs"),
+                            name = o.getString("name"),
+                            grams = o.optInt("grams", 100),
+                            kcal = o.getInt("kcal"),
+                            protein = o.optDouble("protein", 0.0).toFloat(),
+                            fat = o.optDouble("fat", 0.0).toFloat(),
+                            carbs = o.optDouble("carbs", 0.0).toFloat(),
+                            sodiumMg = o.optInt("sodiumMg", 0),
+                            barcode = if (o.has("barcode") && !o.isNull("barcode")) o.getString("barcode") else null,
+                            mealSlot = MealSlot.fromNameOrDefault(o.optString("mealSlot", "LUNCH")),
+                        )
+                    )
+                    dietCount += 1
+                }
+            }
+            root.optJSONArray("workouts")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    insertWorkout(
+                        WorkoutSession(
+                            id = 0,
+                            dateKey = o.getString("dateKey"),
+                            startMs = o.getLong("startMs"),
+                            durationSec = o.getLong("durationSec"),
+                            avgHr = o.optInt("avgHr", 0),
+                            maxHr = o.optInt("maxHr", 0),
+                            steps = o.optLong("steps", 0L),
+                            activeKcal = o.optInt("activeKcal", 0),
+                            fatBurnSec = o.optLong("fatBurnSec", 0L),
+                            zoneSummary = o.optString("zoneSummary", ""),
+                        )
+                    )
+                }
+            }
+            root.optJSONArray("bodyMetrics")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    insertBodyMetric(
+                        BodyMetricEntry(
+                            id = 0,
+                            dateKey = o.getString("dateKey"),
+                            timestampMs = o.getLong("timestampMs"),
+                            waistCm = o.getDouble("waistCm").toFloat(),
+                            neckCm = o.getDouble("neckCm").toFloat(),
+                            hipCm = o.optDouble("hipCm", 0.0).toFloat(),
+                            bodyFatPct = o.getDouble("bodyFatPct").toFloat(),
+                        )
+                    )
+                }
+            }
+            root.optJSONArray("favorites")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val cv = ContentValues().apply {
+                        put("title", o.getString("title"))
+                        put("grams", o.optInt("grams", 150))
+                        put("kcal", o.getInt("kcal"))
+                        put("protein", o.optDouble("protein", 0.0).toFloat())
+                        put("fat", o.optDouble("fat", 0.0).toFloat())
+                        put("carbs", o.optDouble("carbs", 0.0).toFloat())
+                        put("sodium_mg", o.optInt("sodiumMg", 0))
+                        put("default_slot", o.optString("defaultSlot", "LUNCH"))
+                        put("use_count", o.optInt("useCount", 1))
+                    }
+                    db.insertWithOnConflict("favorite_meals", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            root.optJSONArray("customBarcodes")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    saveCustomBarcode(
+                        BarcodeProduct(
+                            barcode = o.getString("barcode"),
+                            name = o.getString("name"),
+                            brand = o.optString("brand", ""),
+                            quantity = o.optString("quantity", "100g"),
+                            kcal = o.getDouble("kcal").toFloat(),
+                            protein = o.optDouble("protein", 0.0).toFloat(),
+                            fat = o.optDouble("fat", 0.0).toFloat(),
+                            carbs = o.optDouble("carbs", 0.0).toFloat(),
+                            sodiumMg = if (o.has("sodiumMg") && !o.isNull("sodiumMg")) o.getDouble("sodiumMg").toFloat() else null,
+                            isCustom = true,
+                        )
+                    )
+                }
+            }
+            root.optJSONArray("restingHrs")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    insertRestingHr(o.getString("dateKey"), o.getLong("timestampMs"), o.getInt("bpm"))
+                }
+            }
+            root.optJSONArray("waterLogs")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    setWaterMl(o.getString("dateKey"), o.getInt("ml"))
+                }
+            }
+            root.optJSONArray("dailySteps")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val cv = ContentValues().apply {
+                        put("date_key", o.getString("dateKey"))
+                        put("boot_baseline", o.optLong("bootBaseline", -1L))
+                        put("latest_boot", o.optLong("latestBoot", -1L))
+                        put("steps", o.optLong("steps", 0L))
+                    }
+                    db.insertWithOnConflict("daily_steps", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            root.optJSONArray("dailyChecks")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    saveChecklist(
+                        DailyChecklist(
+                            dateKey = o.getString("dateKey"),
+                            weighed = o.optInt("weighed", 0) == 1,
+                            underCalorie = o.optInt("underCal", 0) == 1,
+                            underSodium = o.optInt("underNa", 0) == 1,
+                            workedOut = o.optInt("workedOut", 0) == 1,
+                        )
+                    )
+                }
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return dietCount to weightCount
     }
 }

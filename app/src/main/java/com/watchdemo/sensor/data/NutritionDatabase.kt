@@ -15,6 +15,9 @@ class NutritionDatabase(context: Context) {
     companion object {
         private const val ASSET_NAME = "nutrition.db"
         private const val DB_FILE_NAME = "nutrition_bundled_v1.db"
+        private const val PREFS_NAME = "nutrition_db_meta"
+        private const val KEY_ASSET_VERSION = "asset_version"
+        private const val ASSET_DB_VERSION = 2
     }
 
     private val appContext = context.applicationContext
@@ -25,14 +28,24 @@ class NutritionDatabase(context: Context) {
         val existing = db
         if (existing != null && existing.isOpen) return existing
 
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val installedVer = prefs.getInt(KEY_ASSET_VERSION, 0)
         val targetFile: File = appContext.getDatabasePath(DB_FILE_NAME)
-        if (!targetFile.exists() || targetFile.length() < 10_000L) {
+        if (!targetFile.exists() || installedVer < ASSET_DB_VERSION) {
             targetFile.parentFile?.mkdirs()
+            val tmpFile = File(targetFile.parentFile, "$DB_FILE_NAME.tmp")
             appContext.assets.open(ASSET_NAME).use { input ->
-                FileOutputStream(targetFile).use { output ->
+                FileOutputStream(tmpFile).use { output ->
                     input.copyTo(output, bufferSize = 16 * 1024)
+                    output.fd.sync()
                 }
             }
+            if (targetFile.exists()) targetFile.delete()
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+            prefs.edit().putInt(KEY_ASSET_VERSION, ASSET_DB_VERSION).apply()
         }
         return SQLiteDatabase.openDatabase(
             targetFile.absolutePath,
